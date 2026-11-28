@@ -264,6 +264,36 @@ If R2 is unreachable the bot logs `R2 download failed` / `R2 upload failed`
 skipped, a new picture that cannot be stored fails the request (the user's
 credits are refunded as for any failed picture).
 
+## Admin web panel (daily tracking)
+
+A read-only page for the operator: per day (in `ADMIN_TIMEZONE`) new and active
+users, messages, credits spent, Stars paid, pictures, Xavira calls, failures and
+Xavira credits, plus totals and the top picture characters. **Counts only**:
+no message text, no user names.
+
+1. In `.env` set a password of at least 12 characters (the panel refuses to
+   start without it) and keep `ADMIN_COOKIE_SECURE=true`:
+   ```
+   ADMIN_PANEL_PASSWORD=<a long random password>
+   ADMIN_TIMEZONE=Europe/Istanbul
+   ```
+2. `docker compose up -d --build` starts the `admin` service next to the bot.
+   It listens on `127.0.0.1:8000` of the server only: it is **not** on the
+   internet until you decide how to expose it.
+3. Reach it in one of two ways:
+   - **SSH tunnel (simplest, no domain needed).** From your computer:
+     `ssh -L 8000:127.0.0.1:8000 user@your-server`, then open
+     `http://localhost:8000`. The browser treats localhost as secure, so keep
+     `ADMIN_COOKIE_SECURE=true`.
+   - **Your own domain with HTTPS.** Put Caddy or nginx in front (Caddy gets
+     the certificate by itself): `panel.example.com { reverse_proxy 127.0.0.1:8000 }`
+     and set `ADMIN_TRUST_PROXY=true` so login throttling sees real addresses.
+     Never publish port 8000 over plain http: the password would travel in the open.
+4. Five wrong passwords from one address, or thirty overall, lock the login
+   for 15 minutes. Changing the password logs every session out.
+
+`/health` on the panel returns no data, so it is fine for an uptime monitor.
+
 ## 5. Database connections
 
 A reply keeps its database connection while the AI answers, so

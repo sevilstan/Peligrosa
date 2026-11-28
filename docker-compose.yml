@@ -32,6 +32,28 @@ services:
     volumes:
       - images:/app/data/images  # generated pictures survive redeploys
 
+  # Admin web panel (daily numbers). Reachable only from this machine
+  # (127.0.0.1:8000): use an SSH tunnel or an HTTPS reverse proxy, see
+  # docs/DEPLOYMENT.md. Needs ADMIN_PANEL_PASSWORD in .env, else it stops.
+  admin:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://peligrosa:${POSTGRES_PASSWORD}@db:5432/peligrosa
+    command: ["uvicorn", "app.admin.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
 volumes:
   pgdata:
   images:

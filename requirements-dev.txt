@@ -2,3 +2,4 @@
 -r requirements.txt
 
 pytest>=8.3,<10
+httpx==0.29.0  # the admin panel tests call the app in-process

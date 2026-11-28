@@ -101,6 +101,13 @@ class Settings(BaseSettings):
     SUPPORT_CONTACT: str = ""  # shown by /support and /paysupport (e.g. @name)
     ADMIN_TELEGRAM_IDS: str = ""  # comma separated Telegram ids who may grant credits
 
+    # Admin web panel (read-only daily numbers). Off unless a password is set.
+    ADMIN_PANEL_PASSWORD: str = ""  # at least 12 characters
+    ADMIN_TIMEZONE: str = "Europe/Istanbul"  # where a "day" starts and ends
+    ADMIN_SESSION_HOURS: int = 12
+    ADMIN_COOKIE_SECURE: bool = True  # false only for plain-http tests (SSH tunnel)
+    ADMIN_TRUST_PROXY: bool = False  # true behind your own reverse proxy (X-Forwarded-For)
+
     # Secret salt that turns user ids into pseudonyms in training exports.
     # Keep it private and never change it (old exports would stop matching).
     TRAINING_EXPORT_SALT: str = ""
