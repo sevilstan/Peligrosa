@@ -313,20 +313,69 @@ Files are readable by their owner only: they contain users' chats.
 0 3 * * * cd /srv/peligrosa && scripts/backup_db.sh /srv/backups >> /var/log/peligrosa-backup.log 2>&1
 ```
 
-- **Copy backups off the server** (another machine or object storage such as
-  R2/B2, e.g. with `rclone`); a backup on the same disk dies with the disk.
-- **Restore** into an EMPTY database, then re-apply deletions made after the
-  backup was taken (users whose data was wiped must not come back):
+### Off-site copy (do this before real users)
 
+A backup on the same disk dies with the disk. `scripts/offsite_backup.sh` copies
+the newest backup to another place with [rclone](https://rclone.org) and deletes
+copies there older than `OFFSITE_KEEP_DAYS` (default 30), only after checking
+that the upload arrived complete. It only ever deletes `peligrosa-*.sql.gz`.
+
+1. Install rclone on the server and run `rclone config` once: add your storage
+   (Cloudflare R2 is "S3 compatible", provider Cloudflare; a separate bucket and
+   API token from the pictures bucket, please), then add a second remote of type
+   **crypt** on top of it. Backups contain users' chats; the crypt remote
+   encrypts them before they leave the server. **Write the crypt passwords down
+   somewhere safe outside the server: without them the off-site copies are
+   unreadable.**
+2. In cron, run it right after the backup:
+   ```bash
+   0 3 * * * cd /srv/peligrosa && scripts/backup_db.sh /srv/backups && OFFSITE_REMOTE=r2crypt:peligrosa-backups scripts/offsite_backup.sh /srv/backups >> /var/log/peligrosa-backup.log 2>&1
+   ```
+3. To use an off-site copy, download it (`rclone copyto r2crypt:peligrosa-backups/<file> .`) and restore it as below.
+
+### Restoring
+
+`scripts/restore_db.sh` has two modes (run it from the project folder on the server).
+
+- **Test (safe, does not touch live data).** Loads the backup into a scratch
+  database, prints row counts, deletes the scratch database:
   ```bash
-  gunzip -c /srv/backups/peligrosa-<time>.sql.gz | docker compose exec -T db psql -U peligrosa peligrosa
+  scripts/restore_db.sh /srv/backups/peligrosa-<time>.sql.gz
+  ```
+  It ends with `RESTORE TEST PASSED`. Run it once now and then every few weeks:
+  a backup you never restored is only a hope.
+- **Real recovery (replaces the live database).** Saves a safety dump of the
+  current data first (`pre-restore-*.sql.gz`, next to the backup), stops the bot
+  and the admin panel, loads the backup in one transaction, starts them again:
+  ```bash
+  scripts/restore_db.sh /srv/backups/peligrosa-<time>.sql.gz --replace --yes
+  ```
+  Afterwards re-apply deletions made after the backup was taken (users whose
+  data was wiped must not come back):
+  ```bash
   grep "User data deleted" bot.log > deleted_users.txt   # keep these log lines as long as backups
   docker compose run --rm -v "$PWD/deleted_users.txt:/app/deleted_users.txt:ro" bot \
       python -m scripts.reapply_deletions /app/deleted_users.txt
   ```
-- **Test a restore** on a spare machine before you rely on it: a backup you
-  never restored is only a hope. Backups are removed after `BACKUP_KEEP_DAYS`;
-  your privacy policy should state this retention period.
+  Then run the readiness check below.
+
+Backups are removed after `BACKUP_KEEP_DAYS` (and off-site after
+`OFFSITE_KEEP_DAYS`); your privacy policy should state these retention periods.
+
+## Readiness check after every deploy
+
+```bash
+docker compose ps                                     # bot, db, admin: running / healthy
+docker compose exec bot python -m scripts.smoke_test
+```
+
+The second command prints `PASS` / `WARN` / `FAIL` / `INFO` lines and ends with
+`READY` or `NOT READY` (exit code 1). It checks: bot token and AI key set, the
+environment, the health endpoint, operators and support contact, picture and
+payment settings, R2 keys and bucket (when used), database connection, that
+migrations are at the latest revision, that characters are loaded, and which
+characters still lack an `image_character_id`. It makes no AI or picture call
+(costs nothing) and never prints secrets.
 
 ## 7. Secrets and logs
 
