@@ -54,6 +54,50 @@ def test_group_photo_asks_who_and_lists_only_drawable_members(run_db, tmp_path):
     run_db(scenario)
 
 
+def test_asking_for_a_photo_in_a_group_asks_who_should_send_it(run_db, tmp_path):
+    async def scenario(maker):
+        loader = FakeLoader(definition("amy", "Amy"), definition("bob", "Bob"))
+        bot, _ = await started(maker, tmp_path, loader=loader)
+        await group_chat(bot)
+
+        await bot.send(message_update("send me a photo please"))
+
+        assert bot.texts()[-1] == t("en", "img_pick")
+        assert last_buttons(bot) == ["imgp:amy", "imgp:bob"]
+        assert await image_messages(maker) == 0  # nothing is made until someone is chosen
+
+        await bot.send(callback_update("imgp:bob"))
+        assert bot.texts()[-1] == t("en", "img_offer_free", name="Bob")
+
+    run_db(scenario)
+
+
+def test_an_ordinary_group_message_gets_no_picker(run_db, tmp_path):
+    async def scenario(maker):
+        loader = FakeLoader(definition("amy", "Amy"), definition("bob", "Bob"))
+        bot, _ = await started(maker, tmp_path, loader=loader)
+        await group_chat(bot)
+
+        await bot.send(message_update("how was your day"))
+
+        assert t("en", "img_pick") not in bot.texts()
+
+    run_db(scenario)
+
+
+def test_a_photo_ask_in_a_group_of_undrawable_characters_stays_quiet(run_db, tmp_path):
+    async def scenario(maker):
+        bot, _ = await started(maker, tmp_path, loader=FakeLoader())
+        await group_chat(bot)
+
+        await bot.send(message_update("send me a photo please"))
+
+        assert t("en", "img_pick_none") not in bot.texts()
+        assert t("en", "img_pick") not in bot.texts()
+
+    run_db(scenario)
+
+
 def test_group_photo_with_nobody_drawable_says_so(run_db, tmp_path):
     async def scenario(maker):
         bot, _ = await started(maker, tmp_path, loader=FakeLoader())

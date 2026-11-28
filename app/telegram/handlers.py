@@ -1041,6 +1041,11 @@ async def chat_text(
         await _group_text(
             message, bot, session, user, provider, active.conversation_id, text, receipt
         )
+        # Asked for a picture in a group: ask who should send it.
+        if images is not None and wants_photo(text):
+            await _pick_character(
+                message, images, active, language, PHOTO_PICK_PREFIX, "img_pick", quiet=True
+            )
         return
 
     try:
@@ -1091,11 +1096,15 @@ async def photo_command(
     await _offer_photo(message, session, user, images, offers, active, None, explicit=True)
 
 
-async def _pick_character(message, images, active, language, prefix, text_key) -> None:
-    """Group chat: let the user choose which character makes the picture."""
+async def _pick_character(message, images, active, language, prefix, text_key, quiet=False) -> None:
+    """Group chat: let the user choose which character makes the picture.
+
+    quiet: the user only chatted ("send a photo" in passing), so say nothing
+    when nobody can draw instead of announcing it."""
     drawable = [c for c in active.characters if can_draw(images, c.slug)]
     if not drawable:
-        await message.answer(t(language, "img_pick_none"))
+        if not quiet:
+            await message.answer(t(language, "img_pick_none"))
         return
     await message.answer(
         t(language, text_key), reply_markup=character_pick_keyboard(prefix, drawable, language)
