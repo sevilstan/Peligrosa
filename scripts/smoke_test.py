@@ -40,6 +40,8 @@ def check_settings(settings) -> list[Result]:
         add(FAIL, "Chat AI provider", f"AI_PROVIDER '{settings.AI_PROVIDER}' is not one of {', '.join(sorted(_AI_KEYS))}")
     elif not getattr(settings, key):
         add(FAIL, "Chat AI provider", f"AI_PROVIDER={provider} but {key} is empty")
+    elif provider == "groq" and settings.APP_ENV == "production":
+        add(FAIL, "Chat AI provider", "AI_PROVIDER=groq is for free local testing only: production must use roleplay (set AI_PROVIDER=roleplay and ROLEPLAY_API_KEY)")
     else:
         add(PASS, "Chat AI provider", f"{provider} key is set")
 

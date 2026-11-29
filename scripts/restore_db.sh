@@ -13,7 +13,10 @@
 # database and the services untouched), then saves a safety dump of the
 # current database (pre-restore-*.sql.gz next to the backups), stops the bot and
 # admin panel, drops and recreates the database, loads the backup, and starts
-# the services again. If the safety dump fails nothing is changed.
+# the services again. If the safety dump fails nothing is changed. If loading
+# fails after the live database was dropped, it rolls back from the safety dump
+# and restarts the services (exit 1); if that fails too it says so (exit 3) and
+# names the file to restore by hand.
 #
 # Settings (environment):
 #   DB_NAME          live database name (default peligrosa)
@@ -54,8 +57,8 @@ gzip -t "$BACKUP" 2>/dev/null || { echo "The backup is not a valid gzip file (da
 # shellcheck disable=SC2086  # the command variables are meant to be split into words
 psql_db()  { $PSQL_COMMAND -v ON_ERROR_STOP=1 -q -d "$1" "${@:2}"; }
 
-load_into() {  # database name; the whole dump goes in as one transaction
-  gzip -dc "$BACKUP" | psql_db "$1" --single-transaction -o /dev/null
+load_into() {  # database name [file]; the whole dump goes in as one transaction
+  gzip -dc "${2:-$BACKUP}" | psql_db "$1" --single-transaction -o /dev/null
 }
 
 recreate() {   # drop (disconnecting everyone) and create an empty database
@@ -122,9 +125,20 @@ $STOP_COMMAND
 
 recreate "$DB_NAME"
 if ! load_into "$DB_NAME"; then
-  echo "LOADING FAILED. The database is empty now. Your data is in $safety:" >&2
-  echo "  scripts/restore_db.sh $safety --replace --yes" >&2
-  exit 1
+  echo "LOADING THE BACKUP FAILED. Rolling back to the safety dump $safety ..." >&2
+  # Chained with && on purpose: inside an "if" the shell would ignore a failed step.
+  if recreate "$DB_NAME" && load_into "$DB_NAME" "$safety"; then
+    echo "Rollback done: the database is back exactly as it was before this restore." >&2
+    echo "Starting the bot and admin panel again..." >&2
+    # shellcheck disable=SC2086
+    $START_COMMAND
+    echo "RESTORE FAILED, ROLLED BACK. Nothing was lost. Check the backup file: $BACKUP" >&2
+    exit 1
+  fi
+  echo "ROLLBACK FAILED TOO. The database may be empty and the bot and admin panel are STOPPED." >&2
+  echo "Your data is safe in the safety dump: $safety" >&2
+  echo "Restore it by hand:  scripts/restore_db.sh $safety --replace --yes" >&2
+  exit 3
 fi
 
 echo "Restored. Row counts:"

@@ -218,21 +218,46 @@ def test_a_backup_that_loads_but_has_no_users_table_is_refused_too(server, tmp_p
     assert server.psql(LIVE, "SELECT count(*) FROM users") == "2"
 
 
-def test_if_the_live_load_still_fails_the_safety_dump_is_the_way_back(server, tmp_path):
-    """Verification passed but loading into the live database fails anyway (simulated)."""
+def failing_live_loads(server, tmp_path, failures: int) -> str:
+    """A psql wrapper that fails the first `failures` loads into the live database (real psql otherwise)."""
+    wrapper = tmp_path / "psql_wrapper.sh"
+    counter = tmp_path / "live_loads"
+    wrapper.write_text(
+        "#!/usr/bin/env bash\n"
+        f'case " $* " in *" -d {LIVE} "*--single-transaction*)\n'
+        f'  n=$(cat {counter} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {counter}\n'
+        f"  if [ $n -le {failures} ]; then cat > /dev/null; exit 1; fi;;\n"
+        "esac\n"
+        f'exec psql {server.q} "$@"\n'
+    )
+    return f"bash {wrapper}"
+
+
+def test_if_the_live_load_fails_it_rolls_back_by_itself_and_restarts_the_services(server, tmp_path):
+    """Verification passed but the load into the live database fails anyway (simulated, once)."""
     backup = tmp_path / "b.sql.gz"
     server.dump(backup)
     server.psql(LIVE, "INSERT INTO users VALUES (3,'newer')")
-    wrapper = tmp_path / "psql_wrapper.sh"
-    # Fail only the load into the live database; everything else is real psql.
-    wrapper.write_text(
-        f'#!/usr/bin/env bash\ncase " $* " in *" -d {LIVE} "*--single-transaction*) cat > /dev/null; exit 1;; esac\n'
-        f'exec psql {server.q} "$@"\n'
-    )
 
-    r = run_in(server, tmp_path, backup, "--replace", "--yes", PSQL_COMMAND=f"bash {wrapper}")
+    r = run_in(server, tmp_path, backup, "--replace", "--yes", PSQL_COMMAND=failing_live_loads(server, tmp_path, 1))
 
-    assert r.returncode == 1 and "LOADING FAILED" in r.stderr
+    assert r.returncode == 1
+    assert "ROLLED BACK" in r.stderr and "Nothing was lost" in r.stderr
+    assert server.psql(LIVE, "SELECT count(*) FROM users") == "3"  # exactly the pre-restore state
+    assert server.psql(LIVE, "SELECT name FROM users WHERE id=3") == "newer"
+    assert calls(tmp_path) == ["stop", "start"]                    # and the bot is running again
+
+
+def test_if_the_rollback_fails_too_the_report_is_clear_and_the_services_stay_off(server, tmp_path):
+    backup = tmp_path / "b.sql.gz"
+    server.dump(backup)
+    server.psql(LIVE, "INSERT INTO users VALUES (3,'newer')")
+
+    r = run_in(server, tmp_path, backup, "--replace", "--yes", PSQL_COMMAND=failing_live_loads(server, tmp_path, 99))
+
+    assert r.returncode == 3
+    assert "ROLLBACK FAILED TOO" in r.stderr and "STOPPED" in r.stderr
     (safety,) = tmp_path.glob("pre-restore-*.sql.gz")
-    assert str(safety) in r.stderr and "newer" in gzip.open(safety, "rt").read()
-    assert calls(tmp_path) == ["stop"]  # never restarted on an empty database
+    assert f"scripts/restore_db.sh {safety} --replace --yes" in r.stderr  # the exact command to run by hand
+    assert "newer" in gzip.open(safety, "rt").read()                      # the data is safe in the dump
+    assert calls(tmp_path) == ["stop"]                                    # never started on a broken database

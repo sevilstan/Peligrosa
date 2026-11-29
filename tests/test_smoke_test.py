@@ -12,7 +12,7 @@ from tests.telegram_harness import add_characters
 
 def settings(**kw):
     base = dict(
-        TELEGRAM_BOT_TOKEN="tok", AI_PROVIDER="groq", GROQ_API_KEY="g", ROLEPLAY_API_KEY="", OPENAI_API_KEY="",
+        TELEGRAM_BOT_TOKEN="tok", AI_PROVIDER="roleplay", GROQ_API_KEY="", ROLEPLAY_API_KEY="r", OPENAI_API_KEY="",
         APP_ENV="production", HEALTH_PORT=8080, ADMIN_TELEGRAM_IDS="1", CREDITS_ENABLED=True, SUPPORT_CONTACT="@me",
         IMAGES_ENABLED=True, XAVIRA_API_KEY="x", IMAGE_STORAGE="local", IMAGE_STORAGE_DIR="d",
         R2_ACCOUNT_ID="", R2_ACCESS_KEY_ID="", R2_SECRET_ACCESS_KEY="", R2_BUCKET="", R2_ENDPOINT="", R2_PREFIX="",
@@ -36,11 +36,26 @@ def test_a_complete_production_setup_has_no_failures_or_warnings():
 
 def test_missing_essentials_fail():
     assert levels(smoke.check_settings(settings(TELEGRAM_BOT_TOKEN="")))["Telegram bot token"] == FAIL
-    assert levels(smoke.check_settings(settings(GROQ_API_KEY="")))["Chat AI provider"] == FAIL
-    assert levels(smoke.check_settings(settings(AI_PROVIDER="roleplay")))["Chat AI provider"] == FAIL
-    assert levels(smoke.check_settings(settings(AI_PROVIDER="roleplay", ROLEPLAY_API_KEY="k")))["Chat AI provider"] == PASS
+    assert levels(smoke.check_settings(settings(ROLEPLAY_API_KEY="")))["Chat AI provider"] == FAIL
+    assert levels(smoke.check_settings(settings(AI_PROVIDER="openai")))["Chat AI provider"] == FAIL  # no key
+    assert levels(smoke.check_settings(settings(AI_PROVIDER="openai", OPENAI_API_KEY="k")))["Chat AI provider"] == PASS
     assert levels(smoke.check_settings(settings(AI_PROVIDER="nope")))["Chat AI provider"] == FAIL
     assert levels(smoke.check_settings(settings(XAVIRA_API_KEY="")))["Pictures"] == FAIL
+
+
+def test_groq_is_for_local_testing_and_fails_in_production():
+    groq_prod = settings(AI_PROVIDER="groq", GROQ_API_KEY="g", APP_ENV="production")
+    result = next(r for r in smoke.check_settings(groq_prod) if r.name == "Chat AI provider")
+    assert result.level == FAIL and "roleplay" in result.detail
+    assert smoke.render(smoke.check_settings(groq_prod))[1] == 1  # NOT READY
+
+    for env in ("development", "staging"):
+        local = smoke.check_settings(settings(AI_PROVIDER="groq", GROQ_API_KEY="g", APP_ENV=env))
+        assert levels(local)["Chat AI provider"] == PASS  # fine for free local tests
+
+    # Groq selected but no key: the missing key is still reported.
+    assert levels(smoke.check_settings(settings(AI_PROVIDER="groq", GROQ_API_KEY="", APP_ENV="development")))["Chat AI provider"] == FAIL
+    assert levels(smoke.check_settings(settings(AI_PROVIDER="GROQ", GROQ_API_KEY="g")))["Chat AI provider"] == FAIL  # case does not slip through
 
 
 def test_things_that_are_off_or_risky_warn_but_do_not_fail():
@@ -64,7 +79,7 @@ def test_r2_settings_are_checked_and_never_printed():
 
 
 def test_secrets_never_appear_in_the_report():
-    secret = settings(TELEGRAM_BOT_TOKEN="tok-SECRET", GROQ_API_KEY="groq-SECRET", XAVIRA_API_KEY="xav-SECRET",
+    secret = settings(TELEGRAM_BOT_TOKEN="tok-SECRET", ROLEPLAY_API_KEY="rp-SECRET", GROQ_API_KEY="groq-SECRET", XAVIRA_API_KEY="xav-SECRET",
                       ADMIN_PANEL_PASSWORD="pw-SECRET")
     report, _ = smoke.render(smoke.check_settings(secret))
     assert "SECRET" not in report

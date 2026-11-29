@@ -352,6 +352,12 @@ that the upload arrived complete. It only ever deletes `peligrosa-*.sql.gz`.
   ```bash
   scripts/restore_db.sh /srv/backups/peligrosa-<time>.sql.gz --replace --yes
   ```
+  If loading fails after the live database was dropped, the script rolls back
+  by itself from the safety dump and starts the bot again (exit code 1, "RESTORE
+  FAILED, ROLLED BACK"). If even that fails it says so (exit code 3, "ROLLBACK
+  FAILED TOO"), leaves the services stopped and prints the exact command that
+  restores the safety dump by hand.
+
   Afterwards re-apply deletions made after the backup was taken (users whose
   data was wiped must not come back):
   ```bash
@@ -364,6 +370,22 @@ that the upload arrived complete. It only ever deletes `peligrosa-*.sql.gz`.
 Backups are removed after `BACKUP_KEEP_DAYS` (and off-site after
 `OFFSITE_KEEP_DAYS`); your privacy policy should state these retention periods.
 
+### Pictures on the local disk are NOT in the database backup
+
+`backup_db.sh` saves PostgreSQL only. With `IMAGE_STORAGE=local` the pictures
+live in Docker's `images` volume and need their own copy (with R2 this goes
+away: the bucket is the copy, so prefer R2 for production). Until then:
+
+```bash
+docker run --rm -v peligrosa_images:/data:ro -v /srv/backups:/out alpine \
+    tar czf /out/images-$(date -u +%Y%m%d).tar.gz -C /data .
+```
+
+(`docker volume ls | grep images` shows the real volume name; it starts with the
+project folder's name.) Copy that file off the server like the database backups.
+Lost pictures are not fatal (they are regenerated or skipped), but users who
+paid for them would lose them.
+
 ## Readiness check after every deploy
 
 ```bash
@@ -372,7 +394,10 @@ docker compose exec bot python -m scripts.smoke_test
 ```
 
 The second command prints `PASS` / `WARN` / `FAIL` / `INFO` lines and ends with
-`READY` or `NOT READY` (exit code 1). It checks: bot token and AI key set, the
+`READY` or `NOT READY` (exit code 1). In production (`APP_ENV=production`) it
+fails when `AI_PROVIDER=groq`: Groq is for free local testing, the live bot uses
+`roleplay`. Locally set `APP_ENV=development` in `.env` (docker-compose takes it
+from there; the default is production). It checks: bot token and AI key set, the
 environment, the health endpoint, operators and support contact, picture and
 payment settings, R2 bucket and keys (when used: tells a missing bucket from wrong keys), database connection, that
 migrations are at the latest revision, that characters are loaded, and which
