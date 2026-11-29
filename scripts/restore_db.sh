@@ -8,7 +8,9 @@
 # into a scratch database, prints row counts, and drops the scratch database.
 # Run it once on the server so you KNOW the backups can be restored.
 #
-# Replace mode is for disaster recovery. It first saves a safety dump of the
+# Replace mode is for disaster recovery. It first proves the backup loads into
+# the scratch database (a backup with invalid SQL is refused with the live
+# database and the services untouched), then saves a safety dump of the
 # current database (pre-restore-*.sql.gz next to the backups), stops the bot and
 # admin panel, drops and recreates the database, loads the backup, and starts
 # the services again. If the safety dump fails nothing is changed.
@@ -22,7 +24,7 @@
 #   SAFETY_DIR       where the pre-restore dump goes (default: the backup's folder)
 set -euo pipefail
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,/^set -euo/p' "$0" | grep '^#' | sed 's/^# \{0,1\}//'; exit 2; }
 
 BACKUP=""; REPLACE=0; YES=0
 for arg in "$@"; do
@@ -68,15 +70,26 @@ counts() {     # row counts of the tables that matter, from database $1
   done
 }
 
-if [ "$REPLACE" -eq 0 ]; then
-  echo "TEST restore of $BACKUP into scratch database $SCRATCH (the live database is untouched)."
-  trap 'psql_db postgres -c "DROP DATABASE IF EXISTS \"'"$SCRATCH"'\" WITH (FORCE)" >/dev/null 2>&1 || true' EXIT
+safety=""
+cleanup() {  # runs on every exit: no scratch database and no half-written dump is left behind
+  psql_db postgres -c "DROP DATABASE IF EXISTS \"$SCRATCH\" WITH (FORCE)" >/dev/null 2>&1 || true
+  [ -z "$safety" ] || rm -f "$safety.part"
+}
+trap cleanup EXIT
+
+verify_in_scratch() {  # the whole backup must load into a scratch database, or we stop here
   recreate "$SCRATCH"
-  load_into "$SCRATCH"
+  load_into "$SCRATCH" || { echo "The backup does not load (invalid SQL?). Nothing was changed." >&2; exit 1; }
   echo "Restored. Row counts:"
   counts "$SCRATCH"
   users="$(psql_db "$SCRATCH" -At -c 'SELECT count(*) FROM users')"
-  [ -n "$users" ] || { echo "The restored database has no users table." >&2; exit 1; }
+  [ -n "$users" ] || { echo "The restored database has no users table. Nothing was changed." >&2; exit 1; }
+  psql_db postgres -c "DROP DATABASE IF EXISTS \"$SCRATCH\" WITH (FORCE)"
+}
+
+if [ "$REPLACE" -eq 0 ]; then
+  echo "TEST restore of $BACKUP into scratch database $SCRATCH (the live database is untouched)."
+  verify_in_scratch
   echo "RESTORE TEST PASSED: this backup can be restored."
   exit 0
 fi
@@ -88,12 +101,15 @@ if [ "$YES" -ne 1 ]; then
   exit 2
 fi
 
+echo "Checking that the backup really loads (into scratch database $SCRATCH) before touching the live one..."
+verify_in_scratch
+echo "The backup loads. Replacing the live database."
+
 safety_dir="${SAFETY_DIR:-$(dirname "$BACKUP")}"
 umask 077
 mkdir -p "$safety_dir"
 safety="$safety_dir/pre-restore-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
 echo "Saving a safety dump of the current database: $safety"
-trap 'rm -f "$safety.part"' EXIT
 # shellcheck disable=SC2086
 $DUMP_COMMAND | gzip -c > "$safety.part"
 gzip -t "$safety.part"

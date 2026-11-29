@@ -344,8 +344,10 @@ that the upload arrived complete. It only ever deletes `peligrosa-*.sql.gz`.
   ```
   It ends with `RESTORE TEST PASSED`. Run it once now and then every few weeks:
   a backup you never restored is only a hope.
-- **Real recovery (replaces the live database).** Saves a safety dump of the
-  current data first (`pre-restore-*.sql.gz`, next to the backup), stops the bot
+- **Real recovery (replaces the live database).** First proves the backup
+  loads completely into a scratch database (a backup with invalid SQL is
+  refused and nothing is touched), then saves a safety dump of the
+  current data (`pre-restore-*.sql.gz`, next to the backup), stops the bot
   and the admin panel, loads the backup in one transaction, starts them again:
   ```bash
   scripts/restore_db.sh /srv/backups/peligrosa-<time>.sql.gz --replace --yes
@@ -372,7 +374,7 @@ docker compose exec bot python -m scripts.smoke_test
 The second command prints `PASS` / `WARN` / `FAIL` / `INFO` lines and ends with
 `READY` or `NOT READY` (exit code 1). It checks: bot token and AI key set, the
 environment, the health endpoint, operators and support contact, picture and
-payment settings, R2 keys and bucket (when used), database connection, that
+payment settings, R2 bucket and keys (when used: tells a missing bucket from wrong keys), database connection, that
 migrations are at the latest revision, that characters are loaded, and which
 characters still lack an `image_character_id`. It makes no AI or picture call
 (costs nothing) and never prints secrets.

@@ -124,6 +124,65 @@ def test_other_failures_are_storage_errors_not_missing_files():
         assert isinstance(caught.value, OSError)  # callers already skip OSError
 
 
+# ------------------------------------------------------------ bucket check
+
+
+class BucketS3:
+    """head_bucket / head_object answer as configured: a result, or an error code."""
+
+    def __init__(self, bucket="ok", obj="404"):
+        self.bucket_answer, self.object_answer = bucket, obj
+        self.object_asked = False
+
+    def _answer(self, what):
+        if what == "ok":
+            return {}
+        raise error(what)
+
+    def head_bucket(self, Bucket):
+        return self._answer(self.bucket_answer)
+
+    def head_object(self, Bucket, Key):
+        self.object_asked = True
+        return self._answer(self.object_answer)
+
+
+def check(s3):
+    return run(R2ImageStorage(s3, "pics").check_bucket())
+
+
+def test_an_existing_bucket_is_proven_at_bucket_level():
+    s3 = BucketS3(bucket="ok")
+    assert check(s3) == "bucket" and not s3.object_asked
+
+
+def test_a_missing_bucket_fails_even_though_an_object_lookup_would_also_say_404():
+    for code in ("404", "NoSuchBucket", "NotFound"):
+        s3 = BucketS3(bucket=code, obj="404")
+        with pytest.raises(ImageStorageError, match="bucket does not exist"):
+            check(s3)
+        assert not s3.object_asked  # a 404 on an object would have looked like success
+
+
+def test_wrong_keys_fail_and_say_so():
+    for code in ("403", "AccessDenied"):
+        with pytest.raises(ImageStorageError, match="rejected these keys"):
+            check(BucketS3(bucket=code, obj="403"))
+    with pytest.raises(ImageStorageError, match="rejected these keys"):
+        check(BucketS3(bucket="403", obj="InvalidAccessKeyId"))
+
+
+def test_a_token_that_cannot_inspect_the_bucket_but_can_use_objects_still_passes():
+    assert check(BucketS3(bucket="403", obj="404")) == "objects"
+    assert check(BucketS3(bucket="AccessDenied", obj="NoSuchKey")) == "objects"
+
+
+def test_other_failures_are_reported_as_unreachable_not_as_a_missing_bucket():
+    with pytest.raises(ImageStorageError, match="Could not reach R2") as caught:
+        check(BucketS3(bucket="InternalError"))
+    assert "does not exist" not in str(caught.value)
+
+
 # ------------------------------------------------------------ settings
 
 

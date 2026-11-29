@@ -158,6 +158,69 @@ def test_a_broken_character_file_is_a_failure_not_a_crash(run_db, tmp_path):
     run_db(scenario)
 
 
+# ------------------------------------------------------------ R2 bucket
+
+
+def r2_settings(**kw):
+    return settings(IMAGE_STORAGE="r2", R2_ACCOUNT_ID="a", R2_ACCESS_KEY_ID="k", R2_SECRET_ACCESS_KEY="topsecret",
+                    R2_BUCKET="b", **kw)
+
+
+def with_s3(monkeypatch, s3):
+    from app.services import image_storage
+
+    monkeypatch.setattr(image_storage, "build_image_storage", lambda _settings: image_storage.R2ImageStorage(s3, "b"))
+
+
+def r2_result(monkeypatch, s3):
+    import asyncio
+
+    with_s3(monkeypatch, s3)
+    (result,) = asyncio.run(smoke.check_storage_reachable(r2_settings()))
+    return result
+
+
+def test_r2_check_is_skipped_for_local_storage():
+    import asyncio
+
+    assert asyncio.run(smoke.check_storage_reachable(settings())) == []
+
+
+def test_r2_bucket_check_tells_the_cases_apart(monkeypatch):
+    from tests.test_r2_storage import BucketS3
+
+    good = r2_result(monkeypatch, BucketS3(bucket="ok"))
+    assert good.level == PASS and "bucket exists" in good.detail
+
+    missing = r2_result(monkeypatch, BucketS3(bucket="NoSuchBucket", obj="404"))
+    assert missing.level == FAIL and "bucket does not exist" in missing.detail
+
+    wrong_keys = r2_result(monkeypatch, BucketS3(bucket="403", obj="InvalidAccessKeyId"))
+    assert wrong_keys.level == FAIL and "rejected these keys" in wrong_keys.detail
+
+    object_only = r2_result(monkeypatch, BucketS3(bucket="403", obj="404"))
+    assert object_only.level == PASS and "cannot inspect the bucket" in object_only.detail
+
+    down = r2_result(monkeypatch, BucketS3(bucket="InternalError"))
+    assert down.level == FAIL and "Could not reach R2" in down.detail
+
+    for result in (good, missing, wrong_keys, object_only, down):
+        assert "topsecret" not in result.detail
+
+
+def test_an_unexpected_error_in_the_r2_check_is_a_failure_not_a_crash(monkeypatch):
+    import asyncio
+
+    from app.services import image_storage
+
+    def boom(_settings):
+        raise ValueError("boom with topsecret inside")
+
+    monkeypatch.setattr(image_storage, "build_image_storage", boom)
+    (result,) = asyncio.run(smoke.check_storage_reachable(r2_settings()))
+    assert result.level == FAIL and "ValueError" in result.detail and "topsecret" not in result.detail
+
+
 # ------------------------------------------------------------ health, report
 
 

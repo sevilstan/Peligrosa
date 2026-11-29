@@ -144,6 +144,37 @@ class R2ImageStorage(ImageStorage):
             logger.error("R2 lookup failed: %s", type(exc).__name__)
             raise ImageStorageError("Could not reach picture storage.") from exc
 
+    async def check_bucket(self) -> str:
+        """Prove the bucket exists and these keys work, or raise ImageStorageError
+        saying which of the two is wrong. Returns "bucket" or "objects" (how far
+        the keys were proven).
+
+        A missing OBJECT and a missing BUCKET are both a 404 on an object
+        lookup, so the bucket itself is asked first. Some bucket-scoped tokens
+        may read and write objects but not look at the bucket: for that one
+        case (403) the keys are proven with an object lookup instead.
+        """
+        try:
+            await asyncio.to_thread(self.client.head_bucket, Bucket=self.bucket)
+            return "bucket"
+        except Exception as exc:
+            code = _error_code(exc)
+            if code in {"404", "NoSuchBucket", "NotFound"}:
+                raise ImageStorageError("The bucket does not exist (check R2_BUCKET and R2_ACCOUNT_ID).") from exc
+            if code not in {"403", "AccessDenied", "Forbidden"}:
+                raise ImageStorageError(f"Could not reach R2 ({code or type(exc).__name__}).") from exc
+
+        # 403 on the bucket: is it the keys, or only the bucket-level permission?
+        try:
+            await asyncio.to_thread(
+                self.client.head_object, Bucket=self.bucket, Key=self._object(f"{uuid.uuid4().hex}.png")
+            )
+            return "objects"
+        except Exception as exc:
+            if _is_missing(exc):
+                return "objects"  # the lookup was allowed: it only found no such file
+            raise ImageStorageError("R2 rejected these keys (check R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and the token's bucket).") from exc
+
     async def load(self, key: str) -> bytes:
         if not _KEY_PATTERN.fullmatch(key):
             raise FileNotFoundError("Unknown image key.")
@@ -159,9 +190,12 @@ class R2ImageStorage(ImageStorage):
             raise ImageStorageError("Could not read the picture.") from exc
 
 
+def _error_code(exc: Exception) -> str:
+    return str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
+
+
 def _is_missing(exc: Exception) -> bool:
-    error = getattr(exc, "response", {}).get("Error", {})
-    return error.get("Code") in {"NoSuchKey", "404", "NotFound"}
+    return _error_code(exc) in {"NoSuchKey", "404", "NotFound"}
 
 
 def build_image_storage(settings) -> ImageStorage:

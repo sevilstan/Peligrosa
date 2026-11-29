@@ -12,7 +12,6 @@ import sys
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import uuid4
 
 from sqlalchemy import select, text
 
@@ -146,13 +145,17 @@ async def check_storage_reachable(settings) -> list[Result]:
     if (settings.IMAGE_STORAGE or "local").strip().lower() != "r2":
         return []
     try:
-        from app.services.image_storage import build_image_storage
+        from app.services.image_storage import ImageStorageError, build_image_storage
 
         storage = build_image_storage(settings)
-        await storage.exists(f"{uuid4().hex}.png")  # a key that cannot exist: proves bucket and keys work
+        proven = await storage.check_bucket()
+    except ImageStorageError as exc:
+        return [Result(FAIL, "R2 bucket", str(exc))]
     except Exception as exc:
-        return [Result(FAIL, "R2 bucket", f"not reachable ({type(exc).__name__}): check the R2_* settings and the bucket")]
-    return [Result(PASS, "R2 bucket", "reachable with these keys")]
+        return [Result(FAIL, "R2 bucket", f"not reachable ({type(exc).__name__}): check the R2_* settings")]
+    if proven == "bucket":
+        return [Result(PASS, "R2 bucket", "the bucket exists and these keys can use it")]
+    return [Result(PASS, "R2 bucket", "keys work for pictures (the token cannot inspect the bucket itself, which is fine)")]
 
 
 def render(results: list[Result]) -> tuple[str, int]:

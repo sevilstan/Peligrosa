@@ -190,16 +190,49 @@ def test_a_failing_safety_dump_changes_nothing(server, tmp_path):
     assert calls(tmp_path) == [] and not list(tmp_path.glob("pre-restore-*"))
 
 
-def test_a_failed_load_in_replace_mode_points_to_the_safety_dump(server, tmp_path):
+BROKEN_SQL = b"CREATE TABLE t (id int);\nTHIS IS NOT SQL;\n"
+
+
+def test_a_backup_with_invalid_sql_is_refused_before_the_live_database_is_touched(server, tmp_path):
     broken = tmp_path / "x.sql.gz"
-    broken.write_bytes(gzip.compress(b"CREATE TABLE t (id int);\nTHIS IS NOT SQL;\n"))
+    broken.write_bytes(gzip.compress(BROKEN_SQL))
     server.psql(LIVE, "INSERT INTO users VALUES (3,'newer')")
 
     r = run_in(server, tmp_path, broken, "--replace", "--yes")
 
+    assert r.returncode == 1 and "does not load" in r.stderr and "Nothing was changed" in r.stderr
+    assert calls(tmp_path) == []                                        # the bot and panel were never stopped
+    assert server.psql(LIVE, "SELECT count(*) FROM users") == "3"       # live data is exactly as it was
+    assert server.psql(LIVE, "SELECT to_regclass('t')") == ""
+    assert not list(tmp_path.glob("pre-restore-*"))                     # not even a safety dump was needed
+    assert server.psql("postgres", f"SELECT count(*) FROM pg_database WHERE datname='{SCRATCH}'") == "0"
+
+
+def test_a_backup_that_loads_but_has_no_users_table_is_refused_too(server, tmp_path):
+    odd = tmp_path / "odd.sql.gz"
+    odd.write_bytes(gzip.compress(b"CREATE TABLE other (id int);\n"))
+
+    r = run_in(server, tmp_path, odd, "--replace", "--yes")
+
+    assert r.returncode == 1 and calls(tmp_path) == []
+    assert server.psql(LIVE, "SELECT count(*) FROM users") == "2"
+
+
+def test_if_the_live_load_still_fails_the_safety_dump_is_the_way_back(server, tmp_path):
+    """Verification passed but loading into the live database fails anyway (simulated)."""
+    backup = tmp_path / "b.sql.gz"
+    server.dump(backup)
+    server.psql(LIVE, "INSERT INTO users VALUES (3,'newer')")
+    wrapper = tmp_path / "psql_wrapper.sh"
+    # Fail only the load into the live database; everything else is real psql.
+    wrapper.write_text(
+        f'#!/usr/bin/env bash\ncase " $* " in *" -d {LIVE} "*--single-transaction*) cat > /dev/null; exit 1;; esac\n'
+        f'exec psql {server.q} "$@"\n'
+    )
+
+    r = run_in(server, tmp_path, backup, "--replace", "--yes", PSQL_COMMAND=f"bash {wrapper}")
+
     assert r.returncode == 1 and "LOADING FAILED" in r.stderr
     (safety,) = tmp_path.glob("pre-restore-*.sql.gz")
     assert str(safety) in r.stderr and "newer" in gzip.open(safety, "rt").read()
-    assert calls(tmp_path) == ["stop"]  # never restarted on a broken database
-    # The load is all-or-nothing: nothing of the broken backup is left half-way.
-    assert server.psql(LIVE, "SELECT to_regclass('t')") == ""
+    assert calls(tmp_path) == ["stop"]  # never restarted on an empty database
