@@ -7,7 +7,6 @@ from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import (
-    BufferedInputFile,
     CallbackQuery,
     ForceReply,
     InputMediaPhoto,
@@ -102,6 +101,7 @@ from app.services.picture_gallery_service import PictureGalleryService, UserPict
 from app.services.image_service import ImageFeature, ImageService, can_draw
 from app.services.photo_request import wants_photo
 from app.services.stats_service import StatsService, format_stats
+from app.telegram.photo_files import photo_file, telegram_reason
 from app.telegram.photo_offers import PhotoOffers
 from app.telegram.pacing import PacingConfig, gap_before_reply, play, split_bubbles
 from app.telegram.texts import all_labels, t
@@ -1274,7 +1274,7 @@ async def pictures_command(
         return
     index, data = loaded
     await message.answer_photo(
-        BufferedInputFile(data, filename="photo.jpg"),
+        photo_file(data),
         caption=_picture_caption(language, pictures[index], index, len(pictures)),
         reply_markup=pictures_keyboard(index, len(pictures), language),
     )
@@ -1302,14 +1302,14 @@ async def pictures_page(
     try:
         await message.edit_media(
             media=InputMediaPhoto(
-                media=BufferedInputFile(data, filename="photo.jpg"),
+                media=photo_file(data),
                 caption=_picture_caption(language, pictures[index], index, len(pictures)),
             ),
             reply_markup=pictures_keyboard(index, len(pictures), language),
         )
     except TelegramBadRequest as exc:
         if "message is not modified" not in str(exc):
-            logger.warning("Picture could not be shown (%s).", type(exc).__name__)
+            logger.warning("Picture could not be shown (%s).", telegram_reason(exc))
     await callback.answer()
 
 
@@ -1377,11 +1377,11 @@ async def photo_yes(
                 character_slug=offer.character_slug,
                 art_text=offer.art_text,
             )
-        await bot.send_photo(message.chat.id, BufferedInputFile(photo.data, filename="photo.jpg"))
+        await bot.send_photo(message.chat.id, photo_file(photo.data))
     except ImageGenerationRefused:
         failure_key = "img_refused"
     except (ImageGenerationError, ImageNotAvailable, ValueError, TelegramAPIError) as exc:
-        logger.warning("A photo could not be delivered: %s", type(exc).__name__)
+        logger.warning("A photo could not be delivered: %s", telegram_reason(exc))
     else:
         with contextlib.suppress(TelegramAPIError):
             await message.delete()
