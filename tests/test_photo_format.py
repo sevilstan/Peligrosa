@@ -1,29 +1,87 @@
-"""Pictures go to Telegram under their real format, and failures say why."""
+"""Telegram gets a JPEG copy of every picture; the stored original stays as it is."""
 
+import asyncio
+import io
 import logging
 
 import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.methods import SendPhoto
+from PIL import Image
+from sqlalchemy import func, select
 
-from app.telegram.photo_files import photo_file, telegram_reason
+from app.models import CreditTransaction
+from app.providers.image_base import image_extension
+from app.telegram import photo_files
+from app.telegram.photo_files import UnusablePicture, telegram_photo, telegram_reason
 from tests.image_fakes import FakeImageProvider
-from tests.telegram_harness import message_update
+from tests.telegram_harness import callback_update, message_update
 from tests.test_art_and_group_photos import credits_on  # noqa: F401
-from tests.test_image_flow import started, yes
-
-PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
-JPEG = b"\xff\xd8\xff\xe0" + b"x" * 20
-WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8 " + b"x" * 20
+from tests.test_image_flow import image_messages, started, yes
+from tests.test_picture_gallery import seed
 
 
-@pytest.mark.parametrize("data,name", [(PNG, "photo.png"), (JPEG, "photo.jpg"), (WEBP, "photo.webp"), (b"???", "photo.jpg")])
-def test_photo_file_is_named_after_the_real_format(data, name):
-    assert photo_file(data).filename == name
+def encode(fmt, size=(64, 48), mode="RGB", **kw):
+    out = io.BytesIO()
+    Image.new(mode, size, (200, 30, 30) if mode == "RGB" else (200, 30, 30, 0)).save(out, fmt, **kw)
+    return out.getvalue()
 
 
-@pytest.mark.parametrize("data,name", [(PNG, "photo.png"), (JPEG, "photo.jpg"), (WEBP, "photo.webp")])
-def test_a_generated_picture_is_uploaded_under_its_real_extension(run_db, tmp_path, credits_on, monkeypatch, data, name):
+PNG = encode("PNG")
+JPEG = encode("JPEG")
+WEBP = encode("WEBP")
+FORMATS = [(PNG, "png"), (JPEG, "jpg"), (WEBP, "webp")]
+
+
+def convert(data):
+    return asyncio.run(telegram_photo(data))
+
+
+def is_jpeg(file):
+    return file.filename == "photo.jpg" and file.data.startswith(b"\xff\xd8\xff") and image_extension(file.data) == "jpg"
+
+
+@pytest.mark.parametrize("data,ext", FORMATS)
+def test_every_format_becomes_a_jpeg(data, ext):
+    assert is_jpeg(convert(data))
+
+
+def test_transparency_is_flattened_onto_white():
+    out = convert(encode("PNG", mode="RGBA"))
+    pixel = Image.open(io.BytesIO(out.data)).getpixel((1, 1))
+    assert min(pixel) > 240
+
+
+def test_big_pictures_are_scaled_down_keeping_proportions():
+    out = convert(encode("PNG", size=(6000, 3000)))
+    width, height = Image.open(io.BytesIO(out.data)).size
+    assert max(width, height) == photo_files.MAX_SIDE and width == 2 * height
+
+
+def test_small_pictures_are_not_enlarged():
+    assert Image.open(io.BytesIO(convert(PNG).data)).size == (64, 48)
+
+
+@pytest.mark.parametrize("bad", [b"", b"not a picture", PNG[: len(PNG) // 2], b"\x89PNG\r\n\x1a\n" + b"junk" * 10, WEBP[:20]])
+def test_broken_files_are_refused_cleanly(bad):
+    with pytest.raises(UnusablePicture):
+        convert(bad)
+
+
+def test_a_decompression_bomb_is_refused(monkeypatch):
+    monkeypatch.setattr(photo_files, "MAX_PIXELS", 100)
+    with pytest.raises(UnusablePicture):
+        convert(PNG)  # 64x48 = 3072 pixels
+
+
+def test_a_picture_that_stays_too_heavy_is_refused(monkeypatch):
+    monkeypatch.setattr(photo_files, "MAX_BYTES", 10)
+    with pytest.raises(UnusablePicture):
+        convert(PNG)
+
+
+@pytest.mark.parametrize("data,ext", FORMATS)
+def test_photo_command_sends_a_jpeg_and_keeps_the_original(run_db, tmp_path, credits_on, monkeypatch, data, ext):
     async def fake(self, prompt, character_ref=None):
         return data
 
@@ -33,8 +91,68 @@ def test_a_generated_picture_is_uploaded_under_its_real_extension(run_db, tmp_pa
         bot, _ = await started(maker, tmp_path)
         await bot.send(message_update("/photo"))
         await yes(bot)
-        sent = bot.session.named("SendPhoto")
-        assert [call["photo"].filename for call in sent] == [name]
+        (sent,) = bot.session.named("SendPhoto")
+        assert is_jpeg(sent["photo"])
+        stored = [p for p in tmp_path.rglob(f"*.{ext}") if p.is_file()]
+        assert [p.read_bytes() for p in stored] == [data]  # the original, byte for byte
+
+    run_db(scenario)
+
+
+def test_a_broken_generated_picture_is_refunded_and_not_sent(run_db, tmp_path, credits_on, monkeypatch):
+    async def fake(self, prompt, character_ref=None):
+        return b"\x89PNG\r\n\x1a\n" + b"junk" * 10
+
+    monkeypatch.setattr(FakeImageProvider, "generate_image", fake)
+
+    async def scenario(maker):
+        bot, _ = await started(maker, tmp_path)
+        await bot.send(message_update("/photo"))
+        await yes(bot)
+        assert not bot.session.named("SendPhoto")
+        assert await image_messages(maker) == 0
+        async with maker() as s:
+            refunds = (await s.execute(select(func.count()).select_from(CreditTransaction).where(CreditTransaction.reason == "refund"))).scalar_one()
+        assert refunds == 1
+
+    run_db(scenario)
+
+
+@pytest.mark.parametrize("data,ext", FORMATS)
+def test_the_gallery_and_slider_send_jpegs_too(run_db, tmp_path, data, ext):
+    async def scenario(maker):
+        bot, feat = await started(maker, tmp_path)
+        original = feat.storage.save
+
+        async def save_format_under_test(_data, _ext):
+            return await original(data, ext)
+
+        feat.storage.save = save_format_under_test
+        keys = await seed(maker, feat, 1001, "amy", ["a"])
+        await bot.send(message_update("/gallery"))
+        await bot.send(callback_update("pic:0", has_photo=True))
+        assert is_jpeg(bot.session.named("SendPhoto")[-1]["photo"])
+        assert is_jpeg(bot.session.named("EditMessageMedia")[-1]["media"]["media"])
+        assert await feat.storage.load(keys[0]) == data  # still the original
+
+    run_db(scenario)
+
+
+def test_a_broken_stored_file_is_skipped_in_the_gallery(run_db, tmp_path):
+    async def scenario(maker):
+        bot, feat = await started(maker, tmp_path)
+        original = feat.storage.save
+        blobs = iter([PNG, b"\x89PNG\r\n\x1a\njunk"])  # oldest ok, newest broken
+
+        async def save_next(_data, _ext):
+            return await original(next(blobs), "png")
+
+        feat.storage.save = save_next
+        await seed(maker, feat, 1001, "amy", ["a", "b"])
+        await bot.send(message_update("/gallery"))
+        (sent,) = bot.session.named("SendPhoto")
+        assert is_jpeg(sent["photo"])
+        assert "2/2" in sent["caption"]  # the broken newest one was skipped
 
     run_db(scenario)
 
@@ -68,25 +186,3 @@ def test_the_real_telegram_description_reaches_the_log(run_db, tmp_path, credits
     run_db(scenario)
     assert "A photo could not be delivered: TelegramBadRequest: " in caplog.text
     assert "IMAGE_PROCESS_FAILED" in caplog.text
-
-
-@pytest.mark.parametrize("data,ext", [(PNG, "png"), (JPEG, "jpg"), (WEBP, "webp")])
-def test_the_gallery_uploads_pictures_under_their_real_extension(run_db, tmp_path, data, ext):
-    from tests.telegram_harness import callback_update
-    from tests.test_picture_gallery import seed
-
-    async def scenario(maker):
-        bot, feat = await started(maker, tmp_path)
-        original = feat.storage.save
-
-        async def save_format_under_test(_data, _ext):
-            return await original(data, ext)
-
-        feat.storage.save = save_format_under_test
-        await seed(maker, feat, 1001, "amy", ["a"])
-        await bot.send(message_update("/gallery"))
-        await bot.send(callback_update("pic:0", has_photo=True))
-        assert bot.session.named("SendPhoto")[-1]["photo"].filename == f"photo.{ext}"
-        assert bot.session.named("EditMessageMedia")[-1]["media"]["media"].filename == f"photo.{ext}"
-
-    run_db(scenario)

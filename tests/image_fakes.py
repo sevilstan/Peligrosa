@@ -8,6 +8,21 @@ from tests.test_conversation_engine import ScriptedProvider
 PNG_HEAD = b"\x89PNG\r\n\x1a\n"
 
 
+def real_png(label: str = "") -> bytes:
+    """A tiny but genuine PNG; each label gives different bytes."""
+    import hashlib
+    import io
+
+    from PIL import Image
+
+    shade = hashlib.sha256(label.encode()).digest()
+    image = Image.new("RGB", (4, 4), (shade[0], shade[1], shade[2]))
+    image.putpixel((0, 0), (shade[3], shade[4], shade[5]))
+    out = io.BytesIO()
+    image.save(out, "PNG")
+    return out.getvalue()
+
+
 def definition(slug="test-char", name="Testa", age=25, image_id="xav-test-1234"):
     return CharacterDefinition(
         name=name,
@@ -39,7 +54,7 @@ class FakeImageProvider(ImageProvider):
         self.calls.append((prompt, character_ref))
         if self.error:
             raise self.error
-        return PNG_HEAD + f"picture-{len(self.calls)}".encode()
+        return real_png(f"picture-{len(self.calls)}")
 
 
 class RefusingImageProvider(FakeImageProvider):
