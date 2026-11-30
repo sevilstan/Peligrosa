@@ -410,3 +410,25 @@ def test_an_odd_output_url_is_a_clean_error(caplog, url):
 def test_an_odd_generation_id_is_a_clean_error(caplog, gid):
     error = attempt(FakeTransport((202, {"generation_id": gid, "status": "pending"})), caplog)
     assert error.reason == "no_generation_id"
+
+
+# ------------------------------------------------------------ cut-off bodies
+
+
+def test_a_cut_off_picture_download_is_its_own_reason(caplog):
+    import aiohttp
+
+    attempt(FakeTransport((201, done(output_url=PRIVATE_URL)), aiohttp.ClientPayloadError("cut")), caplog)
+    line = only_failure(caplog)
+    assert "stage=download reason=truncated" in line and "host=pub-abc123.r2.dev" in line
+    assert_nothing_sensitive(caplog)
+
+
+def test_a_cut_off_answer_from_the_api_is_its_own_reason(caplog):
+    import aiohttp
+
+    attempt(FakeTransport(aiohttp.ClientPayloadError("cut")), caplog)
+    assert "stage=create reason=truncated" in only_failure(caplog)
+    caplog.clear()
+    attempt(FakeTransport((202, {"generation_id": "g1", "status": "pending"}), aiohttp.ClientPayloadError("cut")), caplog)
+    assert "stage=poll reason=truncated" in only_failure(caplog)
