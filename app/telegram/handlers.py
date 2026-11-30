@@ -7,6 +7,7 @@ from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import (
+    BufferedInputFile,
     CallbackQuery,
     ForceReply,
     InputMediaPhoto,
@@ -101,7 +102,7 @@ from app.services.picture_gallery_service import PictureGalleryService, UserPict
 from app.services.image_service import ImageFeature, ImageService, can_draw
 from app.services.photo_request import wants_photo
 from app.services.stats_service import StatsService, format_stats
-from app.telegram.photo_files import photo_file, telegram_reason
+from app.telegram.photo_files import UnusablePicture, telegram_photo, telegram_reason
 from app.telegram.photo_offers import PhotoOffers
 from app.telegram.pacing import PacingConfig, gap_before_reply, play, split_bubbles
 from app.telegram.texts import all_labels, t
@@ -1237,12 +1238,18 @@ async def art_reply(
 
 async def _load_picture(
     images: ImageFeature, pictures: list[UserPicture], start: int
-) -> tuple[int, bytes] | None:
-    """First picture at or after `start` (wrapping) whose file still exists."""
+) -> tuple[int, BufferedInputFile] | None:
+    """First picture at or after `start` (wrapping) that is still there and usable.
+
+    Returns the Telegram-ready JPEG copy; the stored original is never changed.
+    """
     for step in range(len(pictures)):
         index = (start + step) % len(pictures)
         try:
-            return index, await images.storage.load(pictures[index].key)
+            original = await images.storage.load(pictures[index].key)
+            return index, await telegram_photo(original)
+        except UnusablePicture:
+            logger.warning("Picture file is not usable for gallery; skipping.")
         except (FileNotFoundError, OSError, ValueError):
             logger.warning("Picture file missing for gallery; skipping.")
     return None
@@ -1274,7 +1281,7 @@ async def pictures_command(
         return
     index, data = loaded
     await message.answer_photo(
-        photo_file(data),
+        data,
         caption=_picture_caption(language, pictures[index], index, len(pictures)),
         reply_markup=pictures_keyboard(index, len(pictures), language),
     )
@@ -1302,7 +1309,7 @@ async def pictures_page(
     try:
         await message.edit_media(
             media=InputMediaPhoto(
-                media=photo_file(data),
+                media=data,
                 caption=_picture_caption(language, pictures[index], index, len(pictures)),
             ),
             reply_markup=pictures_keyboard(index, len(pictures), language),
@@ -1377,7 +1384,7 @@ async def photo_yes(
                 character_slug=offer.character_slug,
                 art_text=offer.art_text,
             )
-        await bot.send_photo(message.chat.id, photo_file(photo.data))
+        await bot.send_photo(message.chat.id, await telegram_photo(photo.data))
     except ImageGenerationRefused:
         failure_key = "img_refused"
     except (ImageGenerationError, ImageNotAvailable, ValueError, TelegramAPIError) as exc:

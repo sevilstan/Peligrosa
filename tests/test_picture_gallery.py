@@ -9,7 +9,7 @@ from app.models import Character, Conversation, Message, User
 from app.services.picture_gallery_service import PictureGalleryService
 from app.telegram import keyboards
 from app.telegram.texts import t
-from tests.image_fakes import PNG_HEAD
+from tests.image_fakes import real_png
 from tests.telegram_harness import Harness, callback_update, message_update
 from tests.test_image_flow import PEOPLE, feature, started
 from tests.image_fakes import SceneProvider
@@ -26,7 +26,7 @@ async def seed(maker, feat, telegram_id, slug, names, *, save=True, start=0):
         conv = (await s.execute(select(Conversation).where(Conversation.user_id == user.id))).scalars().first()
         char = (await s.execute(select(Character).where(Character.slug == slug))).scalar_one()
         for i, name in enumerate(names):
-            key = await feat.storage.save(PNG_HEAD + name.encode(), "png") if save else f"gone-{name}.png"
+            key = await feat.storage.save(real_png(name), "png") if save else f"gone-{name}.png"
             keys.append(key)
             s.add(
                 Message(
@@ -196,7 +196,7 @@ def test_a_lost_file_before_the_end_wraps_to_the_start(run_db, tmp_path):
 def test_only_real_pictures_are_listed(run_db, tmp_path):
     async def scenario(run_db):
         bot, feat = await started(run_db, tmp_path)
-        key = await feat.storage.save(PNG_HEAD + b"x", "png")
+        key = await feat.storage.save(real_png("x"), "png")
         async with run_db() as s:
             user = (await s.execute(select(User).where(User.telegram_id == 1001))).scalar_one()
             conv = (await s.execute(select(Conversation).where(Conversation.user_id == user.id))).scalars().first()

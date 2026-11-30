@@ -27,3 +27,6 @@ PyYAML==6.0.3
 
 # Telegram bot
 aiogram==3.33.0
+
+# Picture re-encoding for Telegram
+Pillow==12.3.0
