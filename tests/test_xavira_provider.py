@@ -346,3 +346,67 @@ def test_a_success_logs_only_safe_numbers(caplog):
 def test_the_error_messages_stay_fixed_sentences(caplog):
     error = attempt(FakeTransport((500, {"error": {"code": "x", "message": SECRET_PROMPT}})), caplog)
     assert str(error) == "Xavira returned status 500."
+
+
+# ------------------------------------------------- malformed answers must not crash
+
+ODD = [["failed"], {"x": 1}, 7, True, "", "WEIRD"]
+
+
+@pytest.mark.parametrize("odd", ODD)
+def test_an_odd_status_on_create_is_a_clean_error(caplog, odd):
+    error = attempt(FakeTransport((201, {"generation_id": "g1", "status": odd, "output_url": HOST})), caplog)
+    assert type(error) is ImageGenerationError
+    assert "stage=create reason=no_output" in only_failure(caplog)
+    assert "state=unknown" in only_failure(caplog) or "state=-" in only_failure(caplog)
+
+
+@pytest.mark.parametrize("odd", [["failed"], {"x": 1}, 7])
+def test_an_odd_status_while_polling_keeps_waiting_then_stops_cleanly(caplog, odd):
+    now = [0.0]
+
+    def clock():
+        now[0] += 30
+        return now[0]
+
+    transport = FakeTransport((202, {"generation_id": "g1", "status": "pending"}), *[(200, {"status": odd})] * 5)
+    error = attempt(transport, caplog, max_wait=60, clock=clock)
+    assert error.reason == "poll_deadline"
+    assert "state=unknown" in only_failure(caplog)
+
+
+@pytest.mark.parametrize("error_field", ["boom", ["x"], 5, None, {"code": ["x"]}, {"code": 7}, {}])
+def test_an_odd_error_field_is_a_clean_error(caplog, error_field):
+    error = attempt(FakeTransport((500, {"error": error_field})), caplog)
+    assert (error.stage, error.reason) == ("create", "http_status")
+    assert "code=-" in only_failure(caplog)
+
+
+def test_an_odd_error_field_does_not_break_the_special_cases(caplog):
+    with pytest.raises(ImageGenerationRefused):
+        run(provider(FakeTransport((422, {"error": "blocked"}))).generate_image("p", character_ref="chr-1234abcd"))
+    with pytest.raises(ImageGenerationError):
+        run(provider(FakeTransport((404, {"error": ["character_not_found"]}))).generate_image("p", character_ref="chr-1234abcd"))
+
+
+@pytest.mark.parametrize("body", [[1, 2], "text", 5, None])
+def test_a_json_answer_that_is_not_an_object_is_a_clean_error(caplog, body):
+    error = attempt(FakeTransport((201, body)), caplog)
+    assert type(error) is ImageGenerationError
+    assert "stage=create reason=no_output" in only_failure(caplog)
+    caplog.clear()
+    error = attempt(FakeTransport((202, {"generation_id": "g1", "status": "pending"}), (200, body), (500, body)), caplog)
+    assert type(error) is ImageGenerationError
+
+
+@pytest.mark.parametrize("url", [["https://pub-a.r2.dev/x.png"], {"u": 1}, 5, True])
+def test_an_odd_output_url_is_a_clean_error(caplog, url):
+    error = attempt(FakeTransport((201, done(output_url=url))), caplog)
+    assert type(error) is ImageGenerationError
+    assert "reason=no_output" in only_failure(caplog)
+
+
+@pytest.mark.parametrize("gid", [["g1"], {"a": 1}])
+def test_an_odd_generation_id_is_a_clean_error(caplog, gid):
+    error = attempt(FakeTransport((202, {"generation_id": gid, "status": "pending"})), caplog)
+    assert error.reason == "no_generation_id"

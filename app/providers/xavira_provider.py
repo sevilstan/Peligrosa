@@ -48,12 +48,20 @@ def _safe(value, limit: int = 40) -> str:
 
 
 def _state(status) -> str:
-    return status if status in _KNOWN_STATES else ("-" if status is None else "unknown")
+    if status is None:
+        return "-"
+    return status if isinstance(status, str) and status in _KNOWN_STATES else "unknown"
+
+
+def _body(response) -> dict:
+    """The JSON answer as a dict; anything else (list, text, nothing) is empty."""
+    return response.json if isinstance(response.json, dict) else {}
 
 
 def _error_code(data) -> str:
-    error = (data or {}).get("error") if isinstance(data, dict) else None
-    return _safe(error.get("code")) if isinstance(error, dict) else "-"
+    error = data.get("error") if isinstance(data, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return _safe(code) if isinstance(code, str) else "-"
 
 
 def _header(headers: dict, name: str) -> str:
@@ -149,7 +157,7 @@ class XaviraImageProvider(ImageProvider):
             json=body,
             extra_headers={"Idempotency-Key": uuid.uuid4().hex},
         )
-        data = response.json or {}
+        data = _body(response)
         self._note_balance(data)
         trace.generation = _safe(data.get("generation_id"), 64)
         trace.state = _state(data.get("status"))
@@ -160,7 +168,7 @@ class XaviraImageProvider(ImageProvider):
 
         url = data.get("output_url")
         trace.state = _state(data.get("status"))
-        if data.get("status") != "completed" or not url:
+        if data.get("status") != "completed" or not url or not isinstance(url, str):
             raise self._fail(trace, "create", "no_output", "Xavira returned no picture.")
         picture = await self._download(url, trace)
         logger.info(
@@ -198,13 +206,15 @@ class XaviraImageProvider(ImageProvider):
 
         trace.http = response.status
         if response.status >= 400:
-            trace.code = _error_code(response.json)
+            trace.code = _error_code(_body(response))
             raise self._error_for(response, trace, stage)
         return response
 
     def _error_for(self, response: HttpResponse, trace: _Trace, stage: str) -> ImageGenerationError:
         status = response.status
-        code = ((response.json or {}).get("error") or {}).get("code", "")
+        error = _body(response).get("error")
+        code = error.get("code") if isinstance(error, dict) else ""
+        code = code if isinstance(code, str) else ""
 
         if status == 422 or code in ("moderation_blocked", "output_blocked"):
             logger.info("Xavira declined the request: stage=%s http=%s code=%s", stage, status, trace.code)
@@ -219,14 +229,14 @@ class XaviraImageProvider(ImageProvider):
 
     async def _wait_for(self, data: dict, trace: _Trace) -> dict:
         generation_id = data.get("generation_id")
-        if not generation_id:
+        if not generation_id or not isinstance(generation_id, (str, int)):
             raise self._fail(trace, "poll", "no_generation_id", "Xavira did not say which picture is being made.")
 
         deadline = self.clock() + self.max_wait
         while True:
             await _sleep(POLL_INTERVAL_SECONDS)
             response = await self._call("GET", f"/v1/generations/{generation_id}", trace, "poll")
-            data = response.json or {}
+            data = _body(response)
             self._note_balance(data)
             trace.polls += 1
 
@@ -235,7 +245,7 @@ class XaviraImageProvider(ImageProvider):
             trace.code = _error_code(data)
             if status == "completed":
                 return data
-            if status in _FAILED_STATES:
+            if isinstance(status, str) and status in _FAILED_STATES:
                 raise self._fail(trace, "poll", status, "Xavira could not make the picture.")
             if self.clock() >= deadline:
                 raise self._fail(trace, "poll", "poll_deadline", "Xavira took too long.")
