@@ -91,6 +91,48 @@ class HttpResponse:
     json: dict | None = None
 
 
+class IncompleteBody(aiohttp.ClientPayloadError):
+    """The answer ended before the server's own announced length (a cut-off download)."""
+
+
+_CHUNK = 64 * 1024
+
+
+async def _read_body(response, max_bytes: int) -> bytes:
+    """The whole body, read to the end in chunks, never more than max_bytes + 1 bytes.
+
+    `content.read(n)` returns only what has arrived so far, so a picture that
+    comes in several network chunks would be cut short. Here we read until the
+    stream ends. A body longer than max_bytes stops at max_bytes + 1 bytes (the
+    caller sees "too big" without us holding the rest in memory). When the
+    server announced a Content-Length, a shorter body is an error, never a
+    "successful" download.
+    """
+    body = bytearray()
+    over_limit = False
+    async for chunk in response.content.iter_chunked(_CHUNK):
+        body += chunk
+        if len(body) > max_bytes:
+            del body[max_bytes + 1 :]
+            over_limit = True
+            break
+
+    if over_limit or response.status in (204, 304):
+        return bytes(body)
+    encoding = (response.headers.get("Content-Encoding") or "identity").strip().lower()
+    announced = response.headers.get("Content-Length")
+    # With gzip/deflate the announced length is the compressed size and aiohttp
+    # has already checked it while decompressing, so only compare plain bodies.
+    if announced is not None and encoding == "identity":
+        try:
+            expected = int(announced)
+        except ValueError:
+            expected = None
+        if expected is not None and expected != len(body):
+            raise IncompleteBody(f"Expected {expected} bytes, got {len(body)}.")
+    return bytes(body)
+
+
 class AiohttpTransport:
     """The real network. One short-lived session per call keeps it simple."""
 
@@ -102,7 +144,7 @@ class AiohttpTransport:
             async with session.request(
                 method, url, headers=headers, json=json, allow_redirects=False
             ) as response:
-                body = await response.content.read(max_bytes + 1)
+                body = await _read_body(response, max_bytes)
                 parsed = None
                 if response.content_type == "application/json":
                     try:
@@ -201,6 +243,8 @@ class XaviraImageProvider(ImageProvider):
             )
         except (TimeoutError, asyncio.TimeoutError) as exc:
             raise self._fail(trace, stage, "request_timeout", "Xavira could not be reached.", error=type(exc).__name__) from exc
+        except aiohttp.ClientPayloadError as exc:
+            raise self._fail(trace, stage, "truncated", "Xavira could not be reached.", error=type(exc).__name__) from exc
         except aiohttp.ClientError as exc:
             raise self._fail(trace, stage, "network", "Xavira could not be reached.", error=type(exc).__name__) from exc
 
@@ -267,6 +311,11 @@ class XaviraImageProvider(ImageProvider):
         except (TimeoutError, asyncio.TimeoutError) as exc:
             raise self._fail(
                 trace, "download", "request_timeout", "The picture could not be downloaded.",
+                host=shown, error=type(exc).__name__,
+            ) from exc
+        except aiohttp.ClientPayloadError as exc:
+            raise self._fail(
+                trace, "download", "truncated", "The picture could not be downloaded.",
                 host=shown, error=type(exc).__name__,
             ) from exc
         except aiohttp.ClientError as exc:
