@@ -2,7 +2,16 @@ from abc import ABC, abstractmethod
 
 
 class ImageGenerationError(RuntimeError):
-    """The image could not be made (provider down, timeout, bad answer)."""
+    """The image could not be made (provider down, timeout, bad answer).
+
+    `stage` (create/poll/download) and `reason` are short fixed words that are
+    safe to log; the message is a fixed sentence too (never prompt, key or URL).
+    """
+
+    def __init__(self, message: str = "", *, stage: str | None = None, reason: str | None = None):
+        super().__init__(message)
+        self.stage = stage
+        self.reason = reason
 
 
 class ImageGenerationRefused(ImageGenerationError):
