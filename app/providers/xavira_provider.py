@@ -12,6 +12,7 @@ pictures and the API key are never logged.
 import asyncio
 import json as json_module
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -33,9 +34,45 @@ POLL_INTERVAL_SECONDS = 2.0
 LOW_BALANCE_WARN_INTERVAL_SECONDS = 6 * 3600
 _STORAGE_HOST_SUFFIXES = (".r2.dev",)  # where Xavira serves pictures from
 _FAILED_STATES = {"failed", "cancelled", "timed_out"}
+_KNOWN_STATES = {"pending", "queued", "processing", "running", "completed"} | _FAILED_STATES
+_UNSAFE = re.compile(r"[^A-Za-z0-9_.:/+-]")
 
 # Tests replace this to avoid real waiting.
 _sleep = asyncio.sleep
+
+
+def _safe(value, limit: int = 40) -> str:
+    """A short log token: letters, digits and _.:/+- only, never free text."""
+    text = _UNSAFE.sub("", str(value or ""))[:limit]
+    return text or "-"
+
+
+def _state(status) -> str:
+    return status if status in _KNOWN_STATES else ("-" if status is None else "unknown")
+
+
+def _error_code(data) -> str:
+    error = (data or {}).get("error") if isinstance(data, dict) else None
+    return _safe(error.get("code")) if isinstance(error, dict) else "-"
+
+
+def _header(headers: dict, name: str) -> str:
+    for key, value in (headers or {}).items():
+        if key.lower() == name:
+            return _safe(str(value).split(";")[0].strip(), 60)
+    return "-"
+
+
+@dataclass
+class _Trace:
+    """What the log line says about one attempt (all of it safe to print)."""
+
+    started: float
+    generation: str = "-"
+    http: int | str = "-"
+    code: str = "-"
+    state: str = "-"
+    polls: int = 0
 
 
 @dataclass(frozen=True)
@@ -100,25 +137,37 @@ class XaviraImageProvider(ImageProvider):
 
     async def generate_image(self, prompt: str, character_ref: str | None = None) -> bytes:
         if not character_ref:
-            raise ImageGenerationError("No Xavira character id for this character.")
+            raise ImageGenerationError("No Xavira character id for this character.", stage="create", reason="no_character_id")
 
+        trace = _Trace(started=self.clock())
         body = {"character_id": character_ref, "prompt": prompt, "resolution": self.resolution}
         response = await self._call(
             "POST",
             "/v1/images:generate",
+            trace,
+            "create",
             json=body,
             extra_headers={"Idempotency-Key": uuid.uuid4().hex},
         )
         data = response.json or {}
         self._note_balance(data)
+        trace.generation = _safe(data.get("generation_id"), 64)
+        trace.state = _state(data.get("status"))
+        logger.info("Xavira accepted the request: http=%s generation=%s state=%s", response.status, trace.generation, trace.state)
 
         if response.status == 202 or data.get("status") in ("pending", "processing", "running"):
-            data = await self._wait_for(data)
+            data = await self._wait_for(data, trace)
 
         url = data.get("output_url")
+        trace.state = _state(data.get("status"))
         if data.get("status") != "completed" or not url:
-            raise ImageGenerationError("Xavira returned no picture.")
-        return await self._download(url)
+            raise self._fail(trace, "create", "no_output", "Xavira returned no picture.")
+        picture = await self._download(url, trace)
+        logger.info(
+            "Xavira picture ready: generation=%s polls=%d elapsed=%.1fs bytes=%d",
+            trace.generation, trace.polls, self.clock() - trace.started, len(picture),
+        )
+        return picture
 
     # ------------------------------------------------------------ helpers
 
@@ -127,76 +176,106 @@ class XaviraImageProvider(ImageProvider):
         headers.update(extra or {})
         return headers
 
-    async def _call(self, method, path, *, json=None, extra_headers=None) -> HttpResponse:
+    def _fail(self, trace: _Trace, stage: str, reason: str, message: str, **extra) -> ImageGenerationError:
+        """Log one line saying where and why this attempt failed, return the error."""
+        details = " ".join(f"{key}={value}" for key, value in extra.items())
+        logger.warning(
+            "Xavira image failed: stage=%s reason=%s http=%s code=%s state=%s generation=%s polls=%d elapsed=%.1fs %s",
+            stage, reason, trace.http, trace.code, trace.state, trace.generation,
+            trace.polls, self.clock() - trace.started, details,
+        )
+        return ImageGenerationError(message, stage=stage, reason=reason)
+
+    async def _call(self, method, path, trace: _Trace, stage: str, *, json=None, extra_headers=None) -> HttpResponse:
         try:
             response = await self.transport.request(
                 method, self.base_url + path, headers=self._headers(extra_headers), json=json
             )
-        except (aiohttp.ClientError, TimeoutError, asyncio.TimeoutError) as exc:
-            logger.warning("Xavira call failed: %s", type(exc).__name__)
-            raise ImageGenerationError("Xavira could not be reached.") from exc
+        except (TimeoutError, asyncio.TimeoutError) as exc:
+            raise self._fail(trace, stage, "request_timeout", "Xavira could not be reached.", error=type(exc).__name__) from exc
+        except aiohttp.ClientError as exc:
+            raise self._fail(trace, stage, "network", "Xavira could not be reached.", error=type(exc).__name__) from exc
 
+        trace.http = response.status
         if response.status >= 400:
-            raise self._error_for(response)
+            trace.code = _error_code(response.json)
+            raise self._error_for(response, trace, stage)
         return response
 
-    def _error_for(self, response: HttpResponse) -> ImageGenerationError:
+    def _error_for(self, response: HttpResponse, trace: _Trace, stage: str) -> ImageGenerationError:
         status = response.status
         code = ((response.json or {}).get("error") or {}).get("code", "")
 
         if status == 422 or code in ("moderation_blocked", "output_blocked"):
-            return ImageGenerationRefused("Xavira declined this request.")
+            logger.info("Xavira declined the request: stage=%s http=%s code=%s", stage, status, trace.code)
+            return ImageGenerationRefused("Xavira declined this request.", stage=stage, reason="refused")
         if status == 401:
             logger.error("Xavira key was rejected: check XAVIRA_API_KEY.")
         elif status == 402:
             logger.error("Xavira is out of credit: add credit now.")
         elif status == 404 and code == "character_not_found":
             logger.error("Xavira does not know a character id from the YAML: check image_character_id.")
-        else:
-            logger.warning("Xavira returned status %s (%s).", status, code or "no code")
-        return ImageGenerationError(f"Xavira returned status {status}.")
+        return self._fail(trace, stage, "http_status", f"Xavira returned status {status}.")
 
-    async def _wait_for(self, data: dict) -> dict:
+    async def _wait_for(self, data: dict, trace: _Trace) -> dict:
         generation_id = data.get("generation_id")
         if not generation_id:
-            raise ImageGenerationError("Xavira did not say which picture is being made.")
+            raise self._fail(trace, "poll", "no_generation_id", "Xavira did not say which picture is being made.")
 
         deadline = self.clock() + self.max_wait
         while True:
             await _sleep(POLL_INTERVAL_SECONDS)
-            response = await self._call("GET", f"/v1/generations/{generation_id}")
+            response = await self._call("GET", f"/v1/generations/{generation_id}", trace, "poll")
             data = response.json or {}
             self._note_balance(data)
+            trace.polls += 1
 
             status = data.get("status")
+            trace.state = _state(status)
+            trace.code = _error_code(data)
             if status == "completed":
                 return data
             if status in _FAILED_STATES:
-                raise ImageGenerationError("Xavira could not make the picture.")
+                raise self._fail(trace, "poll", status, "Xavira could not make the picture.")
             if self.clock() >= deadline:
-                raise ImageGenerationError("Xavira took too long.")
+                raise self._fail(trace, "poll", "poll_deadline", "Xavira took too long.")
 
-    async def _download(self, url: str) -> bytes:
+    async def _download(self, url: str, trace: _Trace) -> bytes:
         parsed = urlparse(url)
         host = parsed.hostname or ""
+        shown = _safe(host.lower(), 100)
         if parsed.scheme != "https" or not host.endswith(_STORAGE_HOST_SUFFIXES):
             logger.error("Xavira returned a picture link on an unexpected host.")
-            raise ImageGenerationError("The picture link is not on Xavira's storage.")
+            raise self._fail(
+                trace, "download", "bad_host", "The picture link is not on Xavira's storage.",
+                host=shown, scheme=_safe(parsed.scheme, 10),
+            )
         try:
             response = await self.transport.request(
                 "GET", url, headers={}, max_bytes=MAX_IMAGE_BYTES
             )
-        except (aiohttp.ClientError, TimeoutError, asyncio.TimeoutError) as exc:
-            raise ImageGenerationError("The picture could not be downloaded.") from exc
+        except (TimeoutError, asyncio.TimeoutError) as exc:
+            raise self._fail(
+                trace, "download", "request_timeout", "The picture could not be downloaded.",
+                host=shown, error=type(exc).__name__,
+            ) from exc
+        except aiohttp.ClientError as exc:
+            raise self._fail(
+                trace, "download", "network", "The picture could not be downloaded.",
+                host=shown, error=type(exc).__name__,
+            ) from exc
 
         data = response.body
-        if (
-            response.status != 200
-            or not data
-            or len(data) > MAX_IMAGE_BYTES
-            or image_extension(data) is None
-        ):
-            raise ImageGenerationError("The download is not a picture.")
+        trace.http = response.status
+        seen = {"host": shown, "type": _header(response.headers, "content-type"), "bytes": len(data or b"")}
+        if response.status != 200:
+            raise self._fail(trace, "download", "download_status", "The download is not a picture.", **seen)
+        if not data:
+            raise self._fail(trace, "download", "empty_body", "The download is not a picture.", **seen)
+        if len(data) > MAX_IMAGE_BYTES:
+            raise self._fail(trace, "download", "too_large", "The download is not a picture.", **seen)
+        if image_extension(data) is None:
+            raise self._fail(trace, "download", "not_image", "The download is not a picture.", **seen)
         return data
 
     def _note_balance(self, data: dict) -> None:

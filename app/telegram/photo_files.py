@@ -8,6 +8,8 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.types import BufferedInputFile
 from PIL import Image, ImageOps
 
+from app.providers.image_base import ImageGenerationError
+
 
 _URL = re.compile(r"https?://\S+", re.IGNORECASE)
 _MAX_DESCRIPTION = 200
@@ -61,10 +63,15 @@ async def telegram_photo(data: bytes) -> BufferedInputFile:
 
 
 def telegram_reason(exc: BaseException) -> str:
-    """Telegram's own error text, safe to log: no URLs, one short line.
+    """Why a picture failed, safe to log: no URLs, one short line.
 
-    Falls back to the exception type for anything that is not a Telegram error.
+    Telegram errors give Telegram's own text; image-provider errors give their
+    fixed stage/reason words; anything else gives only the exception type.
     """
+    if isinstance(exc, ImageGenerationError):
+        return f"{type(exc).__name__} stage={exc.stage or '-'} reason={exc.reason or '-'}"
+    if isinstance(exc, UnusablePicture):
+        return f"UnusablePicture: {exc}"
     if not isinstance(exc, TelegramAPIError):
         return type(exc).__name__
     text = _URL.sub("<url>", " ".join((exc.message or "").split()))

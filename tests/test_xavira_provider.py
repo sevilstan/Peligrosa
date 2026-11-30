@@ -28,6 +28,8 @@ class FakeTransport:
             raise item
         if isinstance(item, bytes):
             return HttpResponse(200, {}, item)
+        if isinstance(item, HttpResponse):
+            return item
         status, body = item
         return HttpResponse(status, {}, b"", body)
 
@@ -180,3 +182,167 @@ def test_a_healthy_balance_is_quiet(caplog):
     with caplog.at_level(logging.ERROR):
         run(provider(transport).generate_image("p", character_ref="chr-1234abcd"))
     assert not caplog.records
+
+
+# ---------------------------------------------------------------- failure logging
+
+SECRET_PROMPT = "SECRET PROMPT about a person"
+SECRET_URL_PART = "gen-private-path"
+PRIVATE_URL = f"https://pub-abc123.r2.dev/{SECRET_URL_PART}/gen.webp?sig=TOPSECRET"
+
+
+def failures(caplog):
+    return [r.getMessage() for r in caplog.records if "Xavira image failed" in r.getMessage()]
+
+
+def only_failure(caplog):
+    (line,) = failures(caplog)
+    return line
+
+
+def attempt(transport, caplog, **kw):
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(ImageGenerationError) as info:
+        run(provider(transport, **kw).generate_image(SECRET_PROMPT, character_ref="chr-1234abcd"))
+    return info.value
+
+
+def assert_nothing_sensitive(caplog):
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    for secret in (KEY, SECRET_PROMPT, SECRET_URL_PART, "TOPSECRET", "Bearer", "Authorization", "https://"):
+        assert secret not in text, secret
+
+
+def test_a_post_error_logs_status_and_code(caplog):
+    error = attempt(FakeTransport((500, {"error": {"code": "internal_error", "message": SECRET_PROMPT}})), caplog)
+    line = only_failure(caplog)
+    assert "stage=create reason=http_status http=500 code=internal_error" in line
+    assert (error.stage, error.reason) == ("create", "http_status")
+    assert_nothing_sensitive(caplog)
+
+
+def test_a_post_network_failure_is_split_into_timeout_and_network(caplog):
+    import aiohttp
+
+    attempt(FakeTransport(asyncio.TimeoutError()), caplog)
+    assert "stage=create reason=request_timeout" in only_failure(caplog)
+    caplog.clear()
+    attempt(FakeTransport(aiohttp.ClientConnectionError("boom")), caplog)
+    assert "stage=create reason=network" in only_failure(caplog)
+    assert "ClientConnectionError" in only_failure(caplog)
+
+
+@pytest.mark.parametrize("state", ["failed", "cancelled", "timed_out"])
+def test_each_provider_failure_state_is_told_apart(caplog, state):
+    transport = FakeTransport(
+        (202, {"generation_id": "gen_42", "status": "pending"}),
+        (200, {"status": "processing"}),
+        (200, {"status": state, "error": {"code": "gpu_error", "message": SECRET_PROMPT}}),
+    )
+    error = attempt(transport, caplog)
+    line = only_failure(caplog)
+    assert f"stage=poll reason={state} http=200 code=gpu_error state={state} generation=gen_42 polls=2" in line
+    assert error.reason == state
+    assert_nothing_sensitive(caplog)
+
+
+def test_our_own_deadline_is_not_a_provider_timeout(caplog):
+    now = [0.0]
+
+    def clock():
+        now[0] += 30
+        return now[0]
+
+    transport = FakeTransport((202, {"generation_id": "g1", "status": "pending"}), *[(200, {"status": "pending"})] * 5)
+    error = attempt(transport, caplog, max_wait=60, clock=clock)
+    line = only_failure(caplog)
+    assert "stage=poll reason=poll_deadline" in line and "state=pending" in line
+    assert error.reason == "poll_deadline" and "too long" in str(error)
+
+
+def test_a_poll_that_cannot_be_read_is_labelled_poll(caplog):
+    attempt(FakeTransport((202, {"generation_id": "g1", "status": "pending"}), (503, {"error": {"code": "busy"}})), caplog)
+    assert "stage=poll reason=http_status http=503 code=busy" in only_failure(caplog)
+
+
+def test_a_poll_without_an_id_and_a_result_without_a_picture(caplog):
+    attempt(FakeTransport((202, {"status": "pending"})), caplog)
+    assert "stage=poll reason=no_generation_id" in only_failure(caplog)
+    caplog.clear()
+    attempt(FakeTransport((201, {"generation_id": "g1", "status": "completed"})), caplog)
+    assert "stage=create reason=no_output" in only_failure(caplog)
+
+
+def test_an_unexpected_status_word_is_never_echoed(caplog):
+    attempt(FakeTransport((201, {"generation_id": "g1", "status": f"weird {SECRET_PROMPT}"})), caplog)
+    line = only_failure(caplog)
+    assert "state=unknown" in line
+    assert_nothing_sensitive(caplog)
+
+
+def test_the_generation_id_is_logged_for_recovery(caplog):
+    attempt(FakeTransport((201, done(generation_id="gen_abc-123", output_url=PRIVATE_URL)), (404, {})), caplog)
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("Xavira accepted the request" in m and "generation=gen_abc-123" in m for m in messages)
+    assert "generation=gen_abc-123" in only_failure(caplog)
+
+
+def test_a_download_http_error_logs_status_host_and_type(caplog):
+    page = HttpResponse(403, {"Content-Type": "text/html; charset=utf-8"}, b"<html>denied</html>")
+    attempt(FakeTransport((201, done(output_url=PRIVATE_URL)), page), caplog)
+    line = only_failure(caplog)
+    assert "stage=download reason=download_status http=403" in line
+    assert "host=pub-abc123.r2.dev type=text/html bytes=19" in line
+    assert_nothing_sensitive(caplog)
+
+
+@pytest.mark.parametrize(
+    "response,reason",
+    [
+        (HttpResponse(200, {"content-type": "image/webp"}, b""), "empty_body"),
+        (HttpResponse(200, {"content-type": "text/html"}, b"<html>not a picture</html>"), "not_image"),
+        (HttpResponse(302, {"Location": PRIVATE_URL}, b""), "download_status"),
+    ],
+)
+def test_download_problems_are_told_apart(caplog, response, reason):
+    attempt(FakeTransport((201, done(output_url=PRIVATE_URL)), response), caplog)
+    assert f"stage=download reason={reason}" in only_failure(caplog)
+    assert_nothing_sensitive(caplog)
+
+
+def test_a_download_that_is_too_big_is_told_apart(caplog, monkeypatch):
+    monkeypatch.setattr(xavira_provider, "MAX_IMAGE_BYTES", 10)
+    attempt(FakeTransport((201, done(output_url=PRIVATE_URL)), HttpResponse(200, {}, PNG)), caplog)
+    assert "stage=download reason=too_large" in only_failure(caplog)
+
+
+def test_a_download_timeout_or_network_error_is_told_apart(caplog):
+    import aiohttp
+
+    attempt(FakeTransport((201, done(output_url=PRIVATE_URL)), asyncio.TimeoutError()), caplog)
+    line = only_failure(caplog)
+    assert "stage=download reason=request_timeout" in line and "host=pub-abc123.r2.dev" in line
+    caplog.clear()
+    attempt(FakeTransport((201, done(output_url=PRIVATE_URL)), aiohttp.ClientConnectionError("x")), caplog)
+    assert "stage=download reason=network" in only_failure(caplog)
+    assert_nothing_sensitive(caplog)
+
+
+def test_a_foreign_host_is_logged_as_a_host_only(caplog):
+    attempt(FakeTransport((201, done(output_url="https://evil.example.com/path/secret.png?sig=TOPSECRET"))), caplog)
+    line = only_failure(caplog)
+    assert "stage=download reason=bad_host" in line and "host=evil.example.com" in line
+    assert "secret.png" not in line and "TOPSECRET" not in line
+
+
+def test_a_success_logs_only_safe_numbers(caplog):
+    caplog.set_level(logging.DEBUG)
+    run(provider(FakeTransport((201, done(output_url=PRIVATE_URL)), PNG)).generate_image(SECRET_PROMPT, character_ref="chr-1234abcd"))
+    assert not failures(caplog)
+    assert any("Xavira picture ready" in r.getMessage() for r in caplog.records)
+    assert_nothing_sensitive(caplog)
+
+
+def test_the_error_messages_stay_fixed_sentences(caplog):
+    error = attempt(FakeTransport((500, {"error": {"code": "x", "message": SECRET_PROMPT}})), caplog)
+    assert str(error) == "Xavira returned status 500."

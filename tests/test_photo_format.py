@@ -186,3 +186,30 @@ def test_the_real_telegram_description_reaches_the_log(run_db, tmp_path, credits
     run_db(scenario)
     assert "A photo could not be delivered: TelegramBadRequest: " in caplog.text
     assert "IMAGE_PROCESS_FAILED" in caplog.text
+
+
+def test_a_provider_failure_reaches_the_log_with_stage_and_reason(run_db, tmp_path, credits_on, caplog):
+    from app.providers.image_base import ImageGenerationError
+    from tests.test_photo_delivery import refunds
+    from tests.test_image_flow import user_credits
+
+    async def scenario(maker):
+        bot, feat = await started(maker, tmp_path)
+        feat.provider.error = ImageGenerationError("The download is not a picture.", stage="download", reason="not_image")
+        await bot.send(message_update("/photo"))
+        with caplog.at_level(logging.WARNING):
+            await yes(bot)
+        assert not bot.session.named("SendPhoto")
+        assert await refunds(maker) == 1  # credit behaviour is unchanged
+        assert await user_credits(maker) == 20
+
+    run_db(scenario)
+    assert "A photo could not be delivered: ImageGenerationError stage=download reason=not_image" in caplog.text
+
+
+def test_telegram_reason_names_the_stage_and_reason_of_image_errors():
+    from app.providers.image_base import ImageGenerationError
+
+    assert telegram_reason(ImageGenerationError("x", stage="poll", reason="failed")) == "ImageGenerationError stage=poll reason=failed"
+    assert telegram_reason(ImageGenerationError("plain")) == "ImageGenerationError stage=- reason=-"
+    assert "secret" not in telegram_reason(ImageGenerationError("secret prompt", stage="create", reason="http_status"))
