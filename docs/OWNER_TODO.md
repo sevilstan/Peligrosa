@@ -48,13 +48,9 @@ Bir madde bitince `[x]` yap. Son güncelleme: 2026-12-01.
 - [ ] **Docker log döndürmeyi (rotation) aç.** Aksi halde loglar diski doldurur.
 - [ ] **Düzenli veritabanı yedeği** ve geri yükleme denemesi.
 
-## 6. Karakter ve içerik (ChatGPT/Gemini tarafı)
-
-- [ ] **Xavira karakterlerini `realistic-v2` modeliyle kur** ve `framing` ayarlarını kontrol et. Model Xavira'da karakter başına seçiliyor, bizim kodumuz görmüyor.
-- [ ] **Karakter YAML'larını güncelle.** Pozlar için Xavira'nın listesine bak, bilinmeyen poz anahtarı 400 döndürüyor.
-- [ ] **Xavira'dan gelen maillere yanıt ver** (kol kayması gibi görsel hataları onlara bildir).
-
-## 7. Pazarlama (Faz 1)
+## 6. Pazarlama (Faz 1)
 
 - [ ] İlk kullanıcıları edinme planı: kanal, mesaj, hedef kitle.
 - [ ] Fiyat sayfası veya bot içi tanıtım metni (paket isimleri: Starter, Pro, Premium, Diamond).
+
+Not: karakterler, YAML'lar ve Xavira karakter ayarları ChatGPT/Gemini tarafında, bu listede yok.
