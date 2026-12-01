@@ -82,7 +82,7 @@ def test_a_picture_that_stays_too_heavy_is_refused(monkeypatch):
 
 @pytest.mark.parametrize("data,ext", FORMATS)
 def test_photo_command_sends_a_jpeg_and_keeps_the_original(run_db, tmp_path, credits_on, monkeypatch, data, ext):
-    async def fake(self, prompt, character_ref=None):
+    async def fake(self, prompt, character_ref=None, **kwargs):
         return data
 
     monkeypatch.setattr(FakeImageProvider, "generate_image", fake)
@@ -100,7 +100,7 @@ def test_photo_command_sends_a_jpeg_and_keeps_the_original(run_db, tmp_path, cre
 
 
 def test_a_broken_generated_picture_is_refunded_and_not_sent(run_db, tmp_path, credits_on, monkeypatch):
-    async def fake(self, prompt, character_ref=None):
+    async def fake(self, prompt, character_ref=None, **kwargs):
         return b"\x89PNG\r\n\x1a\n" + b"junk" * 10
 
     monkeypatch.setattr(FakeImageProvider, "generate_image", fake)

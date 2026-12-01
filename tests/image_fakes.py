@@ -48,10 +48,12 @@ class FakeImageProvider(ImageProvider):
 
     def __init__(self):
         self.calls = []
+        self.clothed = []  # the `clothed` flag of each call
         self.error = None  # set to an exception instance to fail
 
-    async def generate_image(self, prompt, character_ref=None):
+    async def generate_image(self, prompt, character_ref=None, *, clothed=True):
         self.calls.append((prompt, character_ref))
+        self.clothed.append(clothed)
         if self.error:
             raise self.error
         return real_png(f"picture-{len(self.calls)}")

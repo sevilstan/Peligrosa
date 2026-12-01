@@ -38,10 +38,13 @@ class ImageProvider(ABC):
     model: str | None = None
 
     @abstractmethod
-    async def generate_image(self, prompt: str, character_ref: str | None = None) -> bytes:
+    async def generate_image(
+        self, prompt: str, character_ref: str | None = None, *, clothed: bool = True
+    ) -> bytes:
         """Return the image as PNG/JPEG/WEBP bytes.
 
         character_ref is the provider's own id for the person to draw (the
         face and body live at the provider); the prompt only describes the
-        scene.
+        scene. `clothed` (the default) asks the provider to keep the person
+        dressed; it is False only when the user explicitly asked otherwise.
         """

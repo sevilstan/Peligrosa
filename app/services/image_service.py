@@ -32,7 +32,14 @@ from app.models.message import Message
 from app.providers.image_base import ImageGenerationRefused, ImageProvider, image_extension
 from app.services.character_definition_loader import CharacterDefinitionLoader
 from app.services.image_prompt_builder import ImageNotAvailable
-from app.services.image_scene import SCENE_PROMPT, SceneTags, clean_art_text, parse_scene
+from app.services.image_scene import (
+    SCENE_PROMPT,
+    SceneTags,
+    clean_art_text,
+    default_scene,
+    parse_scene,
+    wants_unclothed,
+)
 from app.services.image_storage import ImageStorage
 
 logger = logging.getLogger(__name__)
@@ -138,13 +145,20 @@ class ImageService:
         if art_text is not None and art is None:
             raise ValueError("Empty picture description.")
 
+        # Dressed unless the user's own words explicitly ask for nudity. Then we
+        # add nothing (no clothed flag, no outfit, no chosen pose) and the picture
+        # never touches the shared cache; the provider's own rules still apply.
+        unclothed = wants_unclothed(art_text) or wants_unclothed(request_text)
+
         if art is not None:
-            data, ledger_id = await self._call_provider(art, definition, character, user_id, "art")
+            data, ledger_id = await self._call_provider(
+                art, definition, character, user_id, "art", clothed=not unclothed
+            )
             key = await self.feature.storage.save(data, image_extension(data) or "png")
             from_cache = False
         else:
             key, data, from_cache, ledger_id = await self._scene_picture(
-                conversation, character, definition, user_id, request_text
+                conversation, character, definition, user_id, request_text, unclothed
             )
 
         # Keeps the new cache entry (and forgotten ones); the chat message waits
@@ -204,27 +218,30 @@ class ImageService:
         )
         return result.rowcount > 0
 
-    async def _scene_picture(self, conversation, character, definition, user_id, request_text):
-        tags = await self._tags(conversation.id, request_text)
+    async def _scene_picture(self, conversation, character, definition, user_id, request_text, unclothed=False):
+        tags = await self._tags(conversation.id, request_text, unclothed)
 
-        reused = await self._from_cache(character.id, tags, user_id)
+        reused = None if unclothed else await self._from_cache(character.id, tags, user_id)
         if reused is not None:
             key, data = reused
             from_cache = True
             ledger_id = await self._log(user_id, character, "photo", "cache", "ok")
         else:
-            data, ledger_id = await self._call_provider(tags.prompt(), definition, character, user_id, "photo")
+            data, ledger_id = await self._call_provider(
+                tags.prompt(), definition, character, user_id, "photo", clothed=not unclothed
+            )
             key = await self.feature.storage.save(data, image_extension(data) or "png")
-            self.session.add(ImageCacheEntry(character_id=character.id, scene_key=tags.key, image_key=key))
+            if not unclothed:  # only dressed pictures are shared between users
+                self.session.add(ImageCacheEntry(character_id=character.id, scene_key=tags.key, image_key=key))
             from_cache = False
         return key, data, from_cache, ledger_id
 
-    async def _call_provider(self, prompt, definition, character, user_id, kind):
+    async def _call_provider(self, prompt, definition, character, user_id, kind, clothed=True):
         """The one place that uses image-service credits; every attempt gets one
         ledger row, including refusals and failures. Returns (bytes, ledger id)."""
         try:
             data = await self.feature.provider.generate_image(
-                prompt, character_ref=definition.image_character_id
+                prompt, character_ref=definition.image_character_id, clothed=clothed
             )
         except ImageGenerationRefused:
             await self._log(user_id, character, kind, "provider", "refused")
@@ -312,7 +329,7 @@ class ImageService:
             return entry.image_key, data
         return None
 
-    async def _tags(self, conversation_id, request_text: str | None) -> SceneTags:
+    async def _tags(self, conversation_id, request_text: str | None, unclothed: bool = False) -> SceneTags:
         try:
             rows = (
                 await self.session.execute(
@@ -331,7 +348,7 @@ class ImageService:
                 SCENE_PROMPT,
                 [{"role": "user", "content": f"<chat>\n{excerpt}\n</chat>\n<request>{request}</request>"}],
             )
-            return parse_scene(reply)
+            return parse_scene(reply, self.rng, unclothed=unclothed)
         except Exception:  # tags are a nicety: a default scene still works
             logger.warning("Scene tags failed; using the default scene.")
-            return SceneTags()
+            return default_scene(self.rng, unclothed=unclothed)

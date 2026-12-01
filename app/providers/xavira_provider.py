@@ -185,12 +185,16 @@ class XaviraImageProvider(ImageProvider):
 
     # ------------------------------------------------------------- public
 
-    async def generate_image(self, prompt: str, character_ref: str | None = None) -> bytes:
+    async def generate_image(
+        self, prompt: str, character_ref: str | None = None, *, clothed: bool = True
+    ) -> bytes:
         if not character_ref:
             raise ImageGenerationError("No Xavira character id for this character.", stage="create", reason="no_character_id")
 
         trace = _Trace(started=self.clock())
         body = {"character_id": character_ref, "prompt": prompt, "resolution": self.resolution}
+        if clothed:
+            body["clothed_pose"] = True  # Xavira is uncensored by default: stay dressed unless asked
         response = await self._call(
             "POST",
             "/v1/images:generate",

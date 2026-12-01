@@ -214,7 +214,10 @@ def test_a_failing_scene_writer_still_gives_a_default_picture(run_db, tmp_path):
 
         await photo(maker, feat, a, conv_a, chat=chat)
 
-        assert feat.provider.calls[0][0].startswith("taking a selfie, at home")
+        prompt = feat.provider.calls[0][0]
+        # nothing was said: a plain pose, the default setting and a named, dressed outfit
+        assert ", at home, wearing " in prompt and prompt.endswith("natural light, candid photo")
+        assert feat.provider.clothed == [True]
 
     run_db(scenario)
 
