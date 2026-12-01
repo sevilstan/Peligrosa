@@ -1,0 +1,76 @@
+# Selin — Xavira character creation request
+# Run from the repository root in PowerShell.
+# Requires XAVIRA_API_KEY in the local environment. Never paste the key into this file.
+
+$ErrorActionPreference = "Stop"
+
+if (-not $env:XAVIRA_API_KEY) {
+    throw "XAVIRA_API_KEY bulunamadı. Anahtarı paylaşmadan kendi PowerShell oturumunda tanımla."
+}
+
+$yamlPath = Join-Path (Get-Location) "characters/selin.yaml"
+if (-not (Test-Path $yamlPath)) {
+    throw "characters/selin.yaml bulunamadı. Komutu repo kök dizininden çalıştır."
+}
+
+$yamlText = Get-Content -Raw -Path $yamlPath
+if ($yamlText -match '(?m)^image_character_id:\s*\S+') {
+    throw "Selin için image_character_id zaten dolu. Olası çift karakter oluşturmamak için durduruldu."
+}
+
+$body = @{
+    name = "Selin"
+    model_id = "realistic-v2"
+    wait = $false
+    traits = @{
+        gender = "female"
+        ethnicity = "middle-eastern"
+        ageRange = "40-plus"
+        hairLength = "long"
+        hairColor = "brown"
+        build = "curvy"
+        breastSize = "medium"
+        eyeColor = "hazel"
+        tattoos = "none"
+    }
+    scene = "A refined, confident 40-year-old woman in a tasteful upscale Istanbul apartment, natural window light, editorial lifestyle portrait."
+    appearance = "Adult Turkish woman, 40 years old, long chestnut brown hair, hazel eyes, mature natural facial features, elegant understated makeup. Fully clothed in a tailored black blazer over a silk blouse, sophisticated fitted trousers, delicate gold jewelry. Classy, subtly alluring, polished and realistic; no nudity, no lingerie."
+    metadata = @{
+        product = "Peligrosa"
+        character_slug = "selin"
+    }
+} | ConvertTo-Json -Depth 8
+
+$response = Invoke-RestMethod `
+    -Method Post `
+    -Uri "https://api.xavira.ai/v1/characters" `
+    -Headers @{ Authorization = "Bearer $env:XAVIRA_API_KEY"; "Content-Type" = "application/json" } `
+    -Body $body
+
+if (-not $response.character_id) {
+    $response | ConvertTo-Json -Depth 8
+    throw "Yanıtta character_id yok. YAML değiştirilmedi; Xavira yanıtını kontrol et."
+}
+
+# Persist the provider ID into the character YAML immediately.
+$updatedYaml = [regex]::Replace(
+    $yamlText,
+    '(?m)^image_character_id:\s*""\s*$',
+    ('image_character_id: "' + $response.character_id + '"'),
+    1
+)
+if ($updatedYaml -eq $yamlText) {
+    throw "YAML içindeki boş image_character_id satırı bulunamadı. ID: $($response.character_id)"
+}
+Set-Content -Path $yamlPath -Value $updatedYaml -Encoding utf8
+
+Write-Host ""
+Write-Host "Selin Xavira karakteri oluşturuldu."
+Write-Host "character_id : $($response.character_id)"
+Write-Host "generation_id: $($response.generation_id)"
+Write-Host "status       : $($response.status)"
+Write-Host "cost_credits : $($response.cost_credits)"
+Write-Host "avatar_url   : $($response.avatar_url)"
+Write-Host ""
+Write-Host "ID characters/selin.yaml dosyasına kaydedildi."
+if ($response.poll_url) { Write-Host "poll_url     : $($response.poll_url)" }
