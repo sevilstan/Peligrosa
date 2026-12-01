@@ -733,7 +733,6 @@ async def credits_command(message: Message, session: AsyncSession, user: User) -
             credits=status.credits,
             until=status.subscription_until.strftime("%Y-%m-%d") if status.subscription_until else "-",
             message=config.message_cost,
-            group_message=config.group_message_cost,
             group_create=config.group_create_cost,
             cap=config.subscriber_daily_cap,
         ),
@@ -1035,7 +1034,7 @@ async def chat_text(
         message,
         session,
         user,
-        config.group_message_cost if active.is_group else config.message_cost,
+        config.message_cost * max(1, len(active.characters)) if active.is_group else config.message_cost,
         "group_message" if active.is_group else "message",
         active.conversation_id,
     )

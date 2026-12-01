@@ -45,7 +45,6 @@ class CreditConfig:
     enabled: bool = False
     trial: int = 10
     message_cost: int = 1
-    group_message_cost: int = 2
     group_create_cost: int = 50
     image_cost: int = 5
     art_cost: int = 10
@@ -60,7 +59,6 @@ class CreditConfig:
             enabled=settings.CREDITS_ENABLED,
             trial=settings.TRIAL_CREDITS,
             message_cost=settings.MESSAGE_COST,
-            group_message_cost=settings.GROUP_MESSAGE_COST,
             group_create_cost=settings.GROUP_CREATE_COST,
             image_cost=settings.IMAGE_COST,
             art_cost=settings.ART_COST,

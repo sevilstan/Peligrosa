@@ -62,8 +62,8 @@ class Settings(BaseSettings):
     # TRIAL_CREDITS once; a subscriber spends nothing but is capped per day.
     CREDITS_ENABLED: bool = False
     TRIAL_CREDITS: int = 10
-    MESSAGE_COST: int = 5
-    GROUP_MESSAGE_COST: int = 2
+    MESSAGE_COST: int = 1
+    # A group message costs MESSAGE_COST for every character in the group.
     GROUP_CREATE_COST: int = 50
     IMAGE_COST: int = 100
     ART_COST: int = 100  # "Create art": a free-text picture is never cached, so it costs more

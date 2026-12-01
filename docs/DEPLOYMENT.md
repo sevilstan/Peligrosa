@@ -42,7 +42,7 @@ docker compose up -d --build   # migrations run automatically
 Off by default (`CREDITS_ENABLED=false` = no limits). **Turn it on in
 production**, otherwise cost is unbounded. When on: a new user gets
 `TRIAL_CREDITS` once, a message costs `MESSAGE_COST`, a group message
-`GROUP_MESSAGE_COST`, creating a group `GROUP_CREATE_COST` (free for
+`MESSAGE_COST` for every character in the group, creating a group `GROUP_CREATE_COST` (free for
 subscribers). A failed AI reply is refunded. Users see their balance with
 `/credits`. An operator listed in `ADMIN_TELEGRAM_IDS` can give credits with
 `/grant <telegram_id> <credits>`. Operators are never charged themselves

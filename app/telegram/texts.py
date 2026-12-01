@@ -115,8 +115,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "credits_off": "Credits are not active right now.",
         "credits_balance": (
             "💳 You have <b>{credits}</b> credits.\n"
-            "A message costs {message}, a group message {group_message}, "
-            "creating a group {group_create}."
+            "A message costs {message}; in a group, {message} per character who is in it. "
+            "Creating a group costs {group_create}."
         ),
         "credits_subscribed": (
             "⭐ Your subscription is active until <b>{until}</b>: up to {cap} messages a day are included. "
@@ -283,8 +283,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "credits_off": "Kredi sistemi şu an aktif değil.",
         "credits_balance": (
             "💳 <b>{credits}</b> kredin var.\n"
-            "Bir mesaj {message}, grup mesajı {group_message}, "
-            "grup kurmak {group_create} kredi."
+            "Bir mesaj {message} kredi; grupta gruptaki her karakter için {message} kredi. "
+            "Grup kurmak {group_create} kredi."
         ),
         "credits_subscribed": (
             "⭐ Aboneliğin <b>{until}</b> tarihine kadar aktif: günde {cap} mesaj dahil. "
