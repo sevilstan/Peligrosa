@@ -19,6 +19,7 @@ PEOPLE = [("Amy", "amy", 0, True), ("Bob", "bob", 1, True), ("Cy", "cy", 2, True
 def credits_on(monkeypatch):
     monkeypatch.setattr(settings, "CREDITS_ENABLED", True)
     monkeypatch.setattr(settings, "TRIAL_CREDITS", 2)
+    monkeypatch.setattr(settings, "MESSAGE_COST", 1)  # these tests count single credits
     monkeypatch.setattr(settings, "GROUP_CREATE_COST", 50)
 
 

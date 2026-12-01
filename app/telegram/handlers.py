@@ -859,7 +859,11 @@ async def buy_item(callback: CallbackQuery, user: User) -> None:
             **values,
         )
     else:
-        title = t(language, "invoice_pack_title", credits=product.credits)
+        title = (
+            t(language, "invoice_named_pack_title", name=product.name.capitalize(), credits=product.credits)
+            if product.name
+            else t(language, "invoice_pack_title", credits=product.credits)
+        )
         description = t(language, "invoice_pack_description")
 
     await callback.message.answer_invoice(
@@ -1132,7 +1136,7 @@ async def _offer_photo(
         return
 
     config = CreditConfig.from_settings(settings)
-    cost = config.art_cost if art_text else config.image_cost
+    cost = config.photo_cost(getattr(images.provider, "model", None), art=bool(art_text))
     prefix = "art_offer" if art_text else "img_offer"
     if config.enabled and cost > 0:
         text = t(language, prefix, name=html.escape(name), cost=cost)
@@ -1357,7 +1361,7 @@ async def photo_yes(
         callback,
         session,
         user,
-        config.art_cost if offer.art_text else config.image_cost,
+        config.photo_cost(getattr(images.provider, "model", None), art=bool(offer.art_text)),
         "art" if offer.art_text else "image",
         offer.conversation_id,
         included_in_subscription=False,

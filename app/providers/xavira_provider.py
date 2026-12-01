@@ -159,7 +159,9 @@ class XaviraImageProvider(ImageProvider):
 
     @property
     def model(self) -> str:
-        return self.resolution
+        """What the ledger and the price lists call the model (the resolution when
+        XAVIRA_MODEL is not set, as before)."""
+        return self._model or self.resolution
 
     def __init__(
         self,
@@ -170,12 +172,14 @@ class XaviraImageProvider(ImageProvider):
         low_balance: int = 5,
         transport=None,
         clock=time.monotonic,
+        model: str | None = None,
     ):
         if not api_key:
             raise ValueError("XAVIRA_API_KEY is required.")
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.resolution = resolution
+        self._model = (model or "").strip() or None
         self.max_wait = max_wait
         self.low_balance = low_balance
         self.transport = transport or AiohttpTransport(timeout=max_wait)

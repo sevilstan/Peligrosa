@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.credit_transaction import CreditTransaction
 from app.models.user import User
+from app.services.pricing import lookup, parse_map
 
 MESSAGE_REASONS = ("message", "group_message")
 
@@ -48,6 +49,8 @@ class CreditConfig:
     group_create_cost: int = 50
     image_cost: int = 5
     art_cost: int = 10
+    image_cost_by_model: tuple[tuple[str, int], ...] = ()
+    art_cost_by_model: tuple[tuple[str, int], ...] = ()
     subscriber_daily_cap: int = 100
     sub_group_create_free: bool = True
 
@@ -61,9 +64,18 @@ class CreditConfig:
             group_create_cost=settings.GROUP_CREATE_COST,
             image_cost=settings.IMAGE_COST,
             art_cost=settings.ART_COST,
+            image_cost_by_model=tuple(parse_map(settings.IMAGE_COST_BY_MODEL, int, "IMAGE_COST_BY_MODEL").items()),
+            art_cost_by_model=tuple(parse_map(settings.ART_COST_BY_MODEL, int, "ART_COST_BY_MODEL").items()),
             subscriber_daily_cap=max(1, settings.SUB_DAILY_MESSAGE_CAP),  # never unlimited
             sub_group_create_free=settings.SUB_GROUP_CREATE_FREE,
         )
+
+
+    def photo_cost(self, model: str | None, art: bool = False) -> int:
+        """Credits one picture costs for this image model (the plain price when the
+        model has none of its own)."""
+        table = dict(self.art_cost_by_model if art else self.image_cost_by_model)
+        return lookup(table, model, self.art_cost if art else self.image_cost)
 
 
 @dataclass(frozen=True)

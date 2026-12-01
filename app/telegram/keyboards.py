@@ -277,6 +277,12 @@ def history_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=[navigation]) if navigation else None
 
 
+def _pack_label(product, language: str | None) -> str:
+    if product.name:
+        return t(language, "buy_named_pack_button", name=product.name.capitalize(), credits=product.credits, stars=product.stars)
+    return t(language, "buy_pack_button", credits=product.credits, stars=product.stars)
+
+
 def buy_keyboard(products, language: str | None) -> InlineKeyboardMarkup:
     """One button per product on sale."""
     rows = []
@@ -284,7 +290,7 @@ def buy_keyboard(products, language: str | None) -> InlineKeyboardMarkup:
         label = (
             t(language, "buy_sub_button", days=product.days, stars=product.stars)
             if product.is_subscription
-            else t(language, "buy_pack_button", credits=product.credits, stars=product.stars)
+            else _pack_label(product, language)
         )
         data = f"{BUY_ITEM_PREFIX}{product.key}"
         if _fits(data):

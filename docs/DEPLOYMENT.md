@@ -52,7 +52,7 @@ subscribers). A failed AI reply is refunded. Users see their balance with
 
 `/buy` shows what is on sale; payment is in Stars only (Telegram requires it
 for digital goods, no payment provider token is needed). Everything is set in
-`.env`: `CREDIT_PACKS` (`credits:stars,...`), `SUB_PRICE_STARS`, `SUB_DAYS`,
+`.env`: `CREDIT_PACKS` (`name:credits:stars,...`, the name is optional), `SUB_PRICE_STARS`, `SUB_DAYS`,
 `SUB_DAILY_MESSAGE_CAP`, `SUB_GROUP_CREATE_FREE`, `SUB_BONUS_CREDITS`.
 Nothing is unlimited: a subscriber has a daily message cap.
 
@@ -340,3 +340,16 @@ Files are readable by their owner only: they contain users' chats.
 - The first real `docker compose up --build` (the image has not been built in
   the development environment) and a restore test.
 - A second process or webhook mode (needed only at larger scale).
+
+
+## Picture prices and cost tracking
+
+A realistic-v2 picture costs about $0.0727 (e.g. $40 for 550 pictures). To earn $250
+from those 550 pictures, run `python -m scripts.pricing --spend 40 --photos 550 --revenue 250`:
+it prints the credits per picture needed in each pack (70 / 84 / 100 for the
+100:50, 300:125 and 1000:350 packs) and the safe price (100, so every pack earns the target).
+
+Recommended settings: `XAVIRA_MODEL=realistic-v2`, `IMAGE_COST_BY_MODEL=realistic-v2:100`,
+`XAVIRA_USD_BY_MODEL=realistic-v2:0.0727`, `STAR_NET_USD=0.013` (verify with a real payout).
+The admin daily report then shows revenue, picture cost and net per day (picture
+cost only; Roleplay and memory calls are not tracked yet).
