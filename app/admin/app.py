@@ -21,6 +21,7 @@ from app.admin.security import (
     check_password_strength,
     password_matches,
 )
+from app.services.pricing import parse_map
 from app.services.stats_service import StatsService
 
 _env = Environment(autoescape=select_autoescape(default=True))
@@ -73,16 +74,18 @@ _DASH = _env.from_string(
 </div>
 
 <div class="wrap"><table><thead><tr><th>Gün</th><th>Yeni kullanıcı</th><th>Aktif kullanıcı</th><th>Mesaj</th>
-<th>Harcanan kredi</th><th>Stars</th><th>Foto</th><th>Xavira çağrı</th><th>Başarısız</th><th>Xavira kredi</th></tr></thead><tbody>
+<th>Harcanan kredi</th><th>Stars</th><th>Gelir ($)</th><th>Foto</th><th>Xavira çağrı</th><th>Başarısız</th><th>Xavira kredi</th><th>Foto maliyeti ($)</th><th>Net ($)</th></tr></thead><tbody>
 {% for r in rows %}<tr><td>{{ r.day.strftime("%d.%m.%Y") }}</td><td>{{ r.new_users }}</td><td>{{ r.active_users }}</td>
 <td><span class="bar" style="width:{{ (60 * r.messages / peak)|round|int }}px"></span>{{ r.messages }}</td>
-<td>{{ r.credits_spent }}</td><td>{{ r.stars_paid }}</td><td>{{ r.pictures }}</td><td>{{ r.provider_calls }}</td>
-<td class="{{ 'bad' if r.provider_failed else '' }}">{{ r.provider_failed }}</td><td>{{ "%.1f"|format(r.xavira_credits) }}</td></tr>{% endfor %}
+<td>{{ r.credits_spent }}</td><td>{{ r.stars_paid }}</td><td>{{ "%.2f"|format(r.revenue_usd) }}</td><td>{{ r.pictures }}</td><td>{{ r.provider_calls }}</td>
+<td class="{{ 'bad' if r.provider_failed else '' }}">{{ r.provider_failed }}</td><td>{{ "%.1f"|format(r.xavira_credits) }}</td>
+<td>{{ "%.2f"|format(r.photo_cost_usd) }}</td><td class="{{ 'bad' if r.revenue_usd < r.photo_cost_usd else '' }}">{{ "%.2f"|format(r.revenue_usd - r.photo_cost_usd) }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% if s.top_characters %}<h1 style="margin-top:18px;font-size:16px">En çok foto çizen karakterler</h1>
 <div class="wrap"><table style="min-width:0"><thead><tr><th>Karakter</th><th>Çağrı</th><th>Xavira kredi</th></tr></thead><tbody>
 {% for name, calls, cost in s.top_characters %}<tr><td>{{ name }}</td><td>{{ calls }}</td><td>{{ "%.1f"|format(cost) }}</td></tr>{% endfor %}
 </tbody></table></div>{% endif %}
+<p class="muted">Gelir = Stars × STAR_NET_USD. Foto maliyeti = başarılı Xavira çağrısı × XAVIRA_USD_BY_MODEL (ayarlı değilse 0). Net yalnızca foto maliyetini düşer; sohbet (Roleplay) maliyeti dahil değildir.</p>
 <p class="muted">Yalnızca sayılar gösterilir: mesaj metni ve kullanıcı adı yoktur.</p>
 </main></body></html>"""
 )
@@ -98,6 +101,16 @@ _HEADERS = {
 
 def _page(body: str, status: int = 200) -> HTMLResponse:
     return HTMLResponse(body, status_code=status, headers=_HEADERS)
+
+
+def _daily(session, settings) -> DailyReport:
+    return DailyReport(
+        session,
+        settings.ADMIN_TIMEZONE,
+        star_net_usd=getattr(settings, "STAR_NET_USD", 0.0),
+        usd_by_model=parse_map(getattr(settings, "XAVIRA_USD_BY_MODEL", ""), float, "XAVIRA_USD_BY_MODEL"),
+        default_model=getattr(settings, "XAVIRA_MODEL", "") or None,
+    )
 
 
 def create_app(settings=None, session_factory=None, limiter: LoginLimiter | None = None) -> FastAPI:
@@ -172,7 +185,7 @@ def create_app(settings=None, session_factory=None, limiter: LoginLimiter | None
             return RedirectResponse("/login", 303)
         days = max(1, min(days, MAX_DAYS))
         async with session_factory() as session:
-            report = await DailyReport(session, settings.ADMIN_TIMEZONE).collect(days)
+            report = await _daily(session, settings).collect(days)
             stats = await StatsService(session).collect()
         rows = report.days
         last = (

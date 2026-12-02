@@ -824,7 +824,6 @@ async def credits_command(message: Message, session: AsyncSession, user: User) -
             credits=status.credits,
             until=status.subscription_until.strftime("%Y-%m-%d") if status.subscription_until else "-",
             message=config.message_cost,
-            group_message=config.group_message_cost,
             group_create=config.group_create_cost,
             cap=config.subscriber_daily_cap,
         ),
@@ -950,7 +949,11 @@ async def buy_item(callback: CallbackQuery, user: User) -> None:
             **values,
         )
     else:
-        title = t(language, "invoice_pack_title", credits=product.credits)
+        title = (
+            t(language, "invoice_named_pack_title", name=product.name.capitalize(), credits=product.credits)
+            if product.name
+            else t(language, "invoice_pack_title", credits=product.credits)
+        )
         description = t(language, "invoice_pack_description")
 
     await callback.message.answer_invoice(
@@ -1122,7 +1125,7 @@ async def chat_text(
         message,
         session,
         user,
-        config.group_message_cost if active.is_group else config.message_cost,
+        config.message_cost * max(1, len(active.characters)) if active.is_group else config.message_cost,
         "group_message" if active.is_group else "message",
         active.conversation_id,
     )
@@ -1223,7 +1226,7 @@ async def _offer_photo(
         return
 
     config = CreditConfig.from_settings(settings)
-    cost = config.art_cost if art_text else config.image_cost
+    cost = config.photo_cost(getattr(images.provider, "model", None), art=bool(art_text))
     prefix = "art_offer" if art_text else "img_offer"
     if config.enabled and cost > 0:
         text = t(language, prefix, name=html.escape(name), cost=cost)
@@ -1448,7 +1451,7 @@ async def photo_yes(
         callback,
         session,
         user,
-        config.art_cost if offer.art_text else config.image_cost,
+        config.photo_cost(getattr(images.provider, "model", None), art=bool(offer.art_text)),
         "art" if offer.art_text else "image",
         offer.conversation_id,
         included_in_subscription=False,

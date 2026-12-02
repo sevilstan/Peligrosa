@@ -14,6 +14,7 @@ from app.models.image_generation import ImageGeneration
 from app.models.message import Message
 from app.models.star_payment import StarPayment
 from app.models.user import User
+from app.services.pricing import lookup
 
 MAX_DAYS = 90
 
@@ -30,6 +31,8 @@ class DayRow:
     provider_calls: int = 0  # real image-provider calls
     provider_failed: int = 0
     xavira_credits: float = 0.0
+    revenue_usd: float = 0.0  # Stars paid x what a Star nets us
+    photo_cost_usd: float = 0.0  # delivered provider calls x the configured cost per model
 
 
 @dataclass(frozen=True)
@@ -39,8 +42,20 @@ class Report:
 
 
 class DailyReport:
-    def __init__(self, session, tz_name: str = "Europe/Istanbul", clock=lambda: datetime.now(timezone.utc)):
+    def __init__(
+        self,
+        session,
+        tz_name: str = "Europe/Istanbul",
+        clock=lambda: datetime.now(timezone.utc),
+        *,
+        star_net_usd: float = 0.0,
+        usd_by_model: dict | None = None,
+        default_model: str | None = None,
+    ):
         self.session = session
+        self.star_net_usd = star_net_usd
+        self.usd_by_model = usd_by_model or {}
+        self.default_model = default_model
         self.tz_name = tz_name
         self.tz = ZoneInfo(tz_name)  # raises for an unknown name
         self.clock = clock
@@ -109,6 +124,24 @@ class DailyReport:
             "xavira_credits",
             cast=float,
         )
+
+        for row in rows.values():
+            row.revenue_usd = row.stars_paid * self.star_net_usd
+
+        # Only successful provider calls cost money (refused and failed renders are
+        # free). Old rows carry the resolution in `model`: they use the current
+        # model's cost, which is right while every character uses one model.
+        d = self._local_day(ImageGeneration.created_at)
+        for day, model, calls in (
+            await self.session.execute(
+                select(d, ImageGeneration.model, func.count())
+                .where(*called, ImageGeneration.status == "ok")
+                .group_by(d, ImageGeneration.model)
+            )
+        ).all():
+            if day in rows:
+                rate = lookup(self.usd_by_model, model, self.usd_by_model.get(self.default_model, 0.0))
+                rows[day].photo_cost_usd += calls * rate
 
         last = (
             await self.session.execute(select(func.max(Message.created_at)).where(Message.sender_user_id.is_not(None)))

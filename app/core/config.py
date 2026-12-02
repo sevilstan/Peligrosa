@@ -63,10 +63,18 @@ class Settings(BaseSettings):
     CREDITS_ENABLED: bool = False
     TRIAL_CREDITS: int = 10
     MESSAGE_COST: int = 1
-    GROUP_MESSAGE_COST: int = 2
+    # A group message costs MESSAGE_COST for every character in the group.
     GROUP_CREATE_COST: int = 50
-    IMAGE_COST: int = 5
-    ART_COST: int = 10  # "Create art": a free-text picture is never cached, so it costs more
+    IMAGE_COST: int = 50
+    ART_COST: int = 50  # "Create art": a free-text picture is never cached, so it costs more
+    # Prices and costs per image MODEL ("model:value,model:value"). XAVIRA_MODEL names
+    # the model the Xavira characters use (set at Xavira, we cannot see it): it picks
+    # the entries below. Not listed -> IMAGE_COST / ART_COST above; cost unknown -> 0.
+    XAVIRA_MODEL: str = ""
+    IMAGE_COST_BY_MODEL: str = ""  # credits a photo costs the user, e.g. "realistic-v2:50"
+    ART_COST_BY_MODEL: str = ""  # credits "Create art" costs, e.g. "realistic-v2:100"
+    XAVIRA_USD_BY_MODEL: str = ""  # USD one picture costs us, e.g. "realistic-v2:0.0727"
+    STAR_NET_USD: float = 0.013  # what 1 Star pays us after store/Telegram fees (check your payouts)
 
     # Pictures in chats (Xavira). Off until IMAGES_ENABLED=true and a key is set.
     IMAGES_ENABLED: bool = False
@@ -97,7 +105,8 @@ class Settings(BaseSettings):
     SUB_GROUP_CREATE_FREE: bool = True
     SUB_BONUS_CREDITS: int = 0  # credits that come with each purchase
     # Credit packs for sale, "credits:stars" separated by commas.
-    CREDIT_PACKS: str = "100:50,300:125,1000:350"
+    # name:credits:Stars. ~$0.02 per Star: 4.99 / 9.99 / 19.99 / 49.99 USD.
+    CREDIT_PACKS: str = "starter:600:250,pro:1300:500,premium:2900:1000,diamond:7500:2500"
     SUPPORT_CONTACT: str = ""  # shown by /support and /paysupport (e.g. @name)
     ADMIN_TELEGRAM_IDS: str = ""  # comma separated Telegram ids who may grant credits
 

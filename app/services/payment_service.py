@@ -13,6 +13,7 @@ Safety rules
 """
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 CURRENCY = "XTR"
 PAYLOAD_PREFIX = "buy:"
+NAME_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9]{0,15}")
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,7 @@ class Product:
     stars: int
     credits: int = 0
     days: int = 0
+    name: str = ""  # "starter", "pro"... shown on the button and the invoice
 
     @property
     def is_subscription(self) -> bool:
@@ -43,24 +46,30 @@ class Product:
 
 
 def parse_packs(text: str) -> list[Product]:
-    """"100:50,300:125" -> packs of 100 credits for 50 Stars, ... Invalid
+    """"starter:600:250,pro:1300:500" -> a named pack of 600 credits for 250 Stars, ...
+    The name is optional ("100:50" is a pack of 100 credits for 50 Stars). Invalid
     entries are skipped with a warning so one typo cannot take the shop down."""
     products: dict[str, Product] = {}
     for entry in (text or "").split(","):
         entry = entry.strip()
         if not entry:
             continue
+        parts = [part.strip() for part in entry.split(":")]
+        name = ""
+        if len(parts) == 3 and NAME_PATTERN.fullmatch(parts[0]):
+            name, parts = parts[0].lower(), parts[1:]
         try:
-            credits_text, stars_text = entry.split(":")
-            credits, stars = int(credits_text), int(stars_text)
+            if len(parts) != 2:
+                raise ValueError
+            credits, stars = int(parts[0]), int(parts[1])
         except ValueError:
             logger.warning("Ignoring an invalid CREDIT_PACKS entry.")
             continue
         if credits < 1 or stars < 1:
             logger.warning("Ignoring a CREDIT_PACKS entry with non-positive numbers.")
             continue
-        key = f"pack{credits}"
-        products.setdefault(key, Product(key=key, stars=stars, credits=credits))
+        key = name or f"pack{credits}"
+        products.setdefault(key, Product(key=key, stars=stars, credits=credits, name=name))
     return list(products.values())
 
 

@@ -306,3 +306,29 @@ def test_sub_group_creation_can_be_paid_even_for_subscribers(run_db, tmp_path, s
         assert alerts and "50 credits" in alerts[-1]["text"]
 
     run_db(scenario)
+
+
+def test_named_packs_are_parsed_and_shown_with_their_name():
+    packs = parse_packs("starter:600:250, Pro:1300:500, 100:50, bad name:1:2, x:0:5, 10:10:10")
+    assert packs == [
+        Product("starter", 250, credits=600, name="starter"),
+        Product("pro", 500, credits=1300, name="pro"),
+        Product("pack100", 50, credits=100),
+    ]
+    from app.telegram.keyboards import buy_keyboard
+
+    labels = [row[0].text for row in buy_keyboard(packs, "en").inline_keyboard]
+    assert labels == ["Starter: 600 credits — 250 ⭐", "Pro: 1300 credits — 500 ⭐", "100 credits — 50 ⭐"]
+
+
+def test_the_default_shop_has_four_tiers_where_bigger_is_cheaper_per_credit():
+    products = build_catalog(settings)
+    packs = [p for p in products if not p.is_subscription]
+    assert [p.name for p in packs] == ["starter", "pro", "premium", "diamond"]
+    rates = [p.stars / p.credits for p in packs]
+    assert rates == sorted(rates, reverse=True) and len(set(rates)) == 4  # strictly cheaper per credit
+    # the default prices: 1 credit a message, 50 a picture
+    assert (settings.MESSAGE_COST, settings.IMAGE_COST, settings.ART_COST) == (1, 50, 50)
+    # every tier still earns at least 2.5 times the picture cost ($0.0727) from one picture
+    for p in packs:
+        assert settings.IMAGE_COST * p.stars * settings.STAR_NET_USD / p.credits > 0.0727 * 2.5

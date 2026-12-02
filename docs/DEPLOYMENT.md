@@ -42,7 +42,7 @@ docker compose up -d --build   # migrations run automatically
 Off by default (`CREDITS_ENABLED=false` = no limits). **Turn it on in
 production**, otherwise cost is unbounded. When on: a new user gets
 `TRIAL_CREDITS` once, a message costs `MESSAGE_COST`, a group message
-`GROUP_MESSAGE_COST`, creating a group `GROUP_CREATE_COST` (free for
+`MESSAGE_COST` for every character in the group, creating a group `GROUP_CREATE_COST` (free for
 subscribers). A failed AI reply is refunded. Users see their balance with
 `/credits`. An operator listed in `ADMIN_TELEGRAM_IDS` can give credits with
 `/grant <telegram_id> <credits>`. Operators are never charged themselves
@@ -52,7 +52,7 @@ subscribers). A failed AI reply is refunded. Users see their balance with
 
 `/buy` shows what is on sale; payment is in Stars only (Telegram requires it
 for digital goods, no payment provider token is needed). Everything is set in
-`.env`: `CREDIT_PACKS` (`credits:stars,...`), `SUB_PRICE_STARS`, `SUB_DAYS`,
+`.env`: `CREDIT_PACKS` (`name:credits:stars,...`, the name is optional), `SUB_PRICE_STARS`, `SUB_DAYS`,
 `SUB_DAILY_MESSAGE_CAP`, `SUB_GROUP_CREATE_FREE`, `SUB_BONUS_CREDITS`.
 Nothing is unlimited: a subscriber has a daily message cap.
 
@@ -416,3 +416,24 @@ characters still lack an `image_character_id`. It makes no AI or picture call
 - The first real `docker compose up --build` (the image has not been built in
   the development environment) and a restore test.
 - A second process or webhook mode (needed only at larger scale).
+
+
+## Picture prices and cost tracking
+
+A realistic-v2 picture costs about $0.0727 (e.g. $40 for 550 pictures). To earn $250
+from those 550 pictures, run `python -m scripts.pricing --spend 40 --photos 550 --revenue 250`:
+it prints the credits per picture needed in each pack (70 / 84 / 100 for the
+100:50, 300:125 and 1000:350 packs) and the safe price (100, so every pack earns the target).
+
+Chosen prices: a message costs 1 credit (a group message 1 per character) and a
+picture (or "Create art") 50 credits (`IMAGE_COST=50`, `ART_COST=50`). With the four
+packs (starter 600/250⭐, pro 1300/500⭐, premium 2900/1000⭐, diamond 7500/2500⭐)
+one picture then brings about $0.27 (starter) down to $0.22 (diamond) net, roughly
+3 to 3.7 times its cost. The 6.25x target above would need 100 credits, so 50 is a
+deliberate trade for a lower price; revisit it once real Roleplay costs are known.
+
+Recommended settings: `XAVIRA_MODEL=realistic-v2`, `XAVIRA_USD_BY_MODEL=realistic-v2:0.0727`,
+`STAR_NET_USD=0.013` (verify with a real payout). Leave `IMAGE_COST_BY_MODEL` empty
+unless a model needs its own price.
+The admin daily report then shows revenue, picture cost and net per day (picture
+cost only; Roleplay and memory calls are not tracked yet).

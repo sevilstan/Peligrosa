@@ -90,9 +90,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_buy": "💳 Buy credits",
         "buy_menu": "What would you like to buy? Payment is made with Telegram Stars. By buying you accept /terms.",
         "buy_pack_button": "{credits} credits — {stars} ⭐",
+        "buy_named_pack_button": "{name}: {credits} credits — {stars} ⭐",
         "buy_sub_button": "⭐ Subscription, {days} days — {stars} ⭐",
         "buy_unavailable": "Nothing is on sale right now.",
         "invoice_pack_title": "{credits} credits",
+        "invoice_named_pack_title": "{name} — {credits} credits",
         "invoice_pack_description": "Chat credits for Peligrosa.",
         "invoice_sub_title": "Subscription ({days} days)",
         "invoice_sub_description": "Up to {cap} messages a day are included for {days} days.",
@@ -118,8 +120,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "credits_off": "Credits are not active right now.",
         "credits_balance": (
             "💳 You have <b>{credits}</b> credits.\n"
-            "A message costs {message}, a group message {group_message}, "
-            "creating a group {group_create}."
+            "A message costs {message}; in a group, {message} per character who is in it. "
+            "Creating a group costs {group_create}."
         ),
         "credits_subscribed": (
             "⭐ Your subscription is active until <b>{until}</b>: up to {cap} messages a day are included. "
@@ -261,9 +263,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_buy": "💳 Kredi satın al",
         "buy_menu": "Ne almak istersin? Ödeme Telegram Yıldızları ile yapılır. Satın alarak /terms şartlarını kabul edersin.",
         "buy_pack_button": "{credits} kredi — {stars} ⭐",
+        "buy_named_pack_button": "{name}: {credits} kredi — {stars} ⭐",
         "buy_sub_button": "⭐ Abonelik, {days} gün — {stars} ⭐",
         "buy_unavailable": "Şu an satışta bir şey yok.",
         "invoice_pack_title": "{credits} kredi",
+        "invoice_named_pack_title": "{name} — {credits} kredi",
         "invoice_pack_description": "Peligrosa sohbet kredisi.",
         "invoice_sub_title": "Abonelik ({days} gün)",
         "invoice_sub_description": "{days} gün boyunca günde {cap} mesaj dahil.",
@@ -289,8 +293,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "credits_off": "Kredi sistemi şu an aktif değil.",
         "credits_balance": (
             "💳 <b>{credits}</b> kredin var.\n"
-            "Bir mesaj {message}, grup mesajı {group_message}, "
-            "grup kurmak {group_create} kredi."
+            "Bir mesaj {message} kredi; grupta gruptaki her karakter için {message} kredi. "
+            "Grup kurmak {group_create} kredi."
         ),
         "credits_subscribed": (
             "⭐ Aboneliğin <b>{until}</b> tarihine kadar aktif: günde {cap} mesaj dahil. "

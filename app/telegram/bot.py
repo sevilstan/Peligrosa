@@ -125,6 +125,7 @@ def build_image_feature() -> ImageFeature | None:
             resolution=settings.XAVIRA_RESOLUTION,
             max_wait=settings.XAVIRA_MAX_WAIT_SECONDS,
             low_balance=settings.XAVIRA_LOW_BALANCE,
+            model=settings.XAVIRA_MODEL,
         ),
         storage=build_image_storage(settings),
         loader=CharacterDefinitionLoader(),
