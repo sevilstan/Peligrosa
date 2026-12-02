@@ -1,0 +1,41 @@
+# Raven — Xavira character creation request
+# Run manually from the repository root in PowerShell.
+# Requires XAVIRA_API_KEY in the local environment. Never paste the key into this file.
+# This script is NOT executed by the bot and does not purchase credits.
+
+$ErrorActionPreference = "Stop"
+if (-not $env:XAVIRA_API_KEY) { throw "XAVIRA_API_KEY bulunamadı. Anahtarı paylaşmadan kendi PowerShell oturumunda tanımla." }
+
+$yamlPath = Join-Path (Get-Location) "characters/raven.yaml"
+if (-not (Test-Path $yamlPath)) { throw "characters/raven.yaml bulunamadı." }
+$yamlText = Get-Content -Raw -Path $yamlPath
+if ($yamlText -match '(?m)^image_character_id:\s*"(?!")') { throw "Raven için image_character_id zaten dolu; çift karakter oluşturmamak için durduruldu." }
+
+$body = @{
+    name = "Raven"
+    model_id = "realistic-v2"
+    wait = $false
+    traits = @{
+        gender = "female"
+        ethnicity = "middle-eastern"
+        ageRange = "25-34"
+        hairLength = "medium"
+        hairColor = "black"
+        build = "slim"
+        breastSize = "small"
+        eyeColor = "dark"
+        tattoos = "some"
+    }
+    scene = "A 32-year-old adult alternative fashion and tattoo artist in a stylish dark tattoo studio, editorial portrait, subtle gothic decor, cinematic soft lighting."
+    appearance = "Unmistakably adult 32-year-old Turkish woman, shoulder-length jet-black hair, dark eyes, tasteful visible tattoos, alternative elegant makeup, black tailored fashion outfit and stylish platform boots. Fully clothed, no nudity, no lingerie, realistic cinematic editorial photography."
+    metadata = @{ product = "Peligrosa"; character_slug = "raven" }
+} | ConvertTo-Json -Depth 8
+
+$response = Invoke-RestMethod -Method Post -Uri "https://api.xavira.ai/v1/characters" -Headers @{ Authorization = "Bearer $env:XAVIRA_API_KEY"; "Content-Type" = "application/json" } -Body $body
+if (-not $response.character_id) { $response | ConvertTo-Json -Depth 8; throw "Yanıtta character_id yok. YAML değiştirilmedi." }
+
+$updatedYaml = [regex]::Replace($yamlText, '(?m)^image_character_id:\s*""\s*$', ('image_character_id: "' + $response.character_id + '"'), 1)
+if ($updatedYaml -eq $yamlText) { throw "Boş image_character_id satırı bulunamadı. ID: $($response.character_id)" }
+Set-Content -Path $yamlPath -Value $updatedYaml -Encoding utf8
+Write-Host "Raven Xavira karakteri oluşturuldu. ID: $($response.character_id)"
+Write-Host "Generation: $($response.generation_id) | Status: $($response.status) | Credits: $($response.cost_credits)"
