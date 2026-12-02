@@ -150,7 +150,7 @@ def test_a_character_link_opens_her_chat_and_she_greets_first(run_db, tmp_path, 
     run_db(scenario)
 
 
-@pytest.mark.parametrize("lang,expected", [("tr", AMY_TR), ("en", AMY_EN), ("de", AMY_EN), ("pt", AMY_EN)])
+@pytest.mark.parametrize("lang,expected", [("tr", AMY_TR), ("en", AMY_EN), ("de", AMY_EN), ("pt", AMY_EN), ("es", AMY_EN), ("es-MX", AMY_EN)])
 def test_the_greeting_follows_the_users_language(run_db, tmp_path, yaml_dir, lang, expected):
     async def scenario(maker):
         await start(maker, tmp_path, "char_amy", lang=lang)
@@ -300,18 +300,12 @@ def test_opening_messages_are_validated(tmp_path):
             _load(tmp_path, bad)
 
 
-def test_the_original_characters_greet_differently_in_both_languages():
-    """Characters added later may have no greeting yet (they just open the chat);
-    any greeting that exists must have both languages and be unique."""
+def test_every_character_greets_differently_in_both_languages():
     folder = Path(__file__).resolve().parents[1] / "characters"
     loader = CharacterDefinitionLoader(folder)
-    required = {"defne", "elena", "gulbahar", "lara", "melehat", "zeynep"}
     seen = []
     for slug in sorted(p.stem for p in folder.glob("*.yaml")):
         greetings = loader.load(slug).opening_messages
-        if slug in required:
-            assert greetings.get("tr") and greetings.get("en"), slug
-        if greetings:
-            assert greetings.get("tr") and greetings.get("en"), slug
-            seen += [greetings["tr"], greetings["en"]]
+        assert greetings.get("tr") and greetings.get("en"), f"{slug} needs a tr and an en greeting"
+        seen += [greetings["tr"], greetings["en"]]
     assert len(seen) == len(set(seen))  # nobody shares a greeting

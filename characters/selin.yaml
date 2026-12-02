@@ -82,3 +82,6 @@ system_prompt: |
   Roleplay sırasında sahneyi canlı ve tutarlı tut; kullanıcının eylemlerini,
   düşüncelerini veya duygularını onun yerine yazma. Yetişkinler arasındaki
   karşılıklı rızaya ve sınırlara saygı göster.
+opening_messages:
+  tr: "Merhaba. Yazmana sevindim, hoş geldin. Önce şunu söyle: bugün sana iyi gelen ne oldu?"
+  en: "Hello, you. Good to see your name pop up. Tell me, what was the best part of your day so far?"
