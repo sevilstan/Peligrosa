@@ -65,14 +65,14 @@ class Settings(BaseSettings):
     MESSAGE_COST: int = 1
     # A group message costs MESSAGE_COST for every character in the group.
     GROUP_CREATE_COST: int = 50
-    IMAGE_COST: int = 100
-    ART_COST: int = 100  # "Create art": a free-text picture is never cached, so it costs more
+    IMAGE_COST: int = 50
+    ART_COST: int = 50  # "Create art": a free-text picture is never cached, so it costs more
     # Prices and costs per image MODEL ("model:value,model:value"). XAVIRA_MODEL names
     # the model the Xavira characters use (set at Xavira, we cannot see it): it picks
     # the entries below. Not listed -> IMAGE_COST / ART_COST above; cost unknown -> 0.
     XAVIRA_MODEL: str = ""
-    IMAGE_COST_BY_MODEL: str = ""  # credits a photo costs the user, e.g. "realistic-v2:100"
-    ART_COST_BY_MODEL: str = ""  # credits "Create art" costs, e.g. "realistic-v2:200"
+    IMAGE_COST_BY_MODEL: str = ""  # credits a photo costs the user, e.g. "realistic-v2:50"
+    ART_COST_BY_MODEL: str = ""  # credits "Create art" costs, e.g. "realistic-v2:100"
     XAVIRA_USD_BY_MODEL: str = ""  # USD one picture costs us, e.g. "realistic-v2:0.0727"
     STAR_NET_USD: float = 0.013  # what 1 Star pays us after store/Telegram fees (check your payouts)
 

@@ -327,6 +327,8 @@ def test_the_default_shop_has_four_tiers_where_bigger_is_cheaper_per_credit():
     assert [p.name for p in packs] == ["starter", "pro", "premium", "diamond"]
     rates = [p.stars / p.credits for p in packs]
     assert rates == sorted(rates, reverse=True) and len(set(rates)) == 4  # strictly cheaper per credit
-    # every tier still earns well over the picture cost (100 credits = one picture, $0.0727)
+    # the default prices: 1 credit a message, 50 a picture
+    assert (settings.MESSAGE_COST, settings.IMAGE_COST, settings.ART_COST) == (1, 50, 50)
+    # every tier still earns at least 2.5 times the picture cost ($0.0727) from one picture
     for p in packs:
-        assert 100 * p.stars * settings.STAR_NET_USD / p.credits > 0.0727 * 5
+        assert settings.IMAGE_COST * p.stars * settings.STAR_NET_USD / p.credits > 0.0727 * 2.5

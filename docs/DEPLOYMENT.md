@@ -349,7 +349,15 @@ from those 550 pictures, run `python -m scripts.pricing --spend 40 --photos 550 
 it prints the credits per picture needed in each pack (70 / 84 / 100 for the
 100:50, 300:125 and 1000:350 packs) and the safe price (100, so every pack earns the target).
 
-Recommended settings: `XAVIRA_MODEL=realistic-v2`, `IMAGE_COST_BY_MODEL=realistic-v2:100`,
-`XAVIRA_USD_BY_MODEL=realistic-v2:0.0727`, `STAR_NET_USD=0.013` (verify with a real payout).
+Chosen prices: a message costs 1 credit (a group message 1 per character) and a
+picture (or "Create art") 50 credits (`IMAGE_COST=50`, `ART_COST=50`). With the four
+packs (starter 600/250⭐, pro 1300/500⭐, premium 2900/1000⭐, diamond 7500/2500⭐)
+one picture then brings about $0.27 (starter) down to $0.22 (diamond) net, roughly
+3 to 3.7 times its cost. The 6.25x target above would need 100 credits, so 50 is a
+deliberate trade for a lower price; revisit it once real Roleplay costs are known.
+
+Recommended settings: `XAVIRA_MODEL=realistic-v2`, `XAVIRA_USD_BY_MODEL=realistic-v2:0.0727`,
+`STAR_NET_USD=0.013` (verify with a real payout). Leave `IMAGE_COST_BY_MODEL` empty
+unless a model needs its own price.
 The admin daily report then shows revenue, picture cost and net per day (picture
 cost only; Roleplay and memory calls are not tracked yet).
