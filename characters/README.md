@@ -27,6 +27,10 @@ must match both the filename and the database row.
   `values`, `likes`, `dislikes`, `emotional_tendencies` and
   `social_behavior`.
 - `system_prompt`: character-specific behavioral instructions.
+- `opening_messages` (optional): what she says first in a brand-new direct chat
+  opened from a Telegram deep link (`https://t.me/<bot>?start=char_<slug>`),
+  per two-letter language code, up to 500 characters each (`tr`, `en`). It is
+  fixed text: no AI call is made. A user whose language is missing gets `en`.
 
 Personality sections are lists of strings. New sections can be added without
 changing the loader.

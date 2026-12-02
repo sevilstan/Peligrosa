@@ -23,6 +23,14 @@ _TITLE_LIMIT = 200
 RENAME_LIMIT = 40
 
 
+def _pick_opening(messages, language: str | None) -> str | None:
+    """The user's language, else English, else whatever the character has."""
+    for key in ((language or "")[:2].lower(), "en"):
+        if messages.get(key):
+            return messages[key]
+    return next(iter(messages.values()), None)
+
+
 class ChatNotAvailableError(Exception):
     """The character or conversation does not exist, is inactive, or is not
     the user's. Deliberately one error for all cases (no information leak)."""
@@ -160,6 +168,60 @@ class ChatSessionService:
             return self._context(conversation, created=False)
 
         return await self._create(user_id, character)
+
+    async def add_opening_message(self, user_id, context: ChatContext, language: str | None) -> str | None:
+        """The character's fixed greeting, saved as her first message.
+
+        Only into a direct chat that has no message yet, so opening the same
+        link again (or a retried update) never greets twice. The conversation
+        row is locked while we check and write, so two racing updates cannot
+        both insert it. Returns the text to deliver, or None when there is
+        nothing to say (no greeting defined, or the chat already has history).
+        """
+        if context.is_group:
+            return None
+
+        slug = context.characters[0].slug
+        try:
+            definition = self.gallery.definition_loader.load(slug)
+        except ValueError:
+            return None  # a broken YAML must never block the chat itself
+        text = _pick_opening(definition.opening_messages if definition else {}, language)
+        if not text:
+            return None
+
+        character = await self._active_character(slug)
+        locked = (
+            await self.session.execute(
+                select(Conversation.id)
+                .where(Conversation.id == context.conversation_id, Conversation.user_id == user_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if locked is None:
+            await self.session.rollback()
+            return None
+
+        has_history = (
+            await self.session.execute(
+                select(exists().where(Message.conversation_id == context.conversation_id))
+            )
+        ).scalar_one()
+        if has_history:
+            await self.session.rollback()
+            return None
+
+        self.session.add(
+            Message(
+                conversation_id=context.conversation_id,
+                sender_type="character",
+                sender_character_id=character.id,
+                content=text,
+                message_type="text",
+            )
+        )
+        await self.session.commit()
+        return text
 
     async def start_new_chat(self, user_id, slug: str) -> ChatContext:
         character = await self._active_character(slug)

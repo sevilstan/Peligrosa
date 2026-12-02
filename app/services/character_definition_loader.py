@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import re
 from typing import Mapping
@@ -8,6 +8,8 @@ import yaml
 
 _SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _IMAGE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_LANGUAGE_PATTERN = re.compile(r"^[a-z]{2}$")
+OPENING_LIMIT = 500
 
 
 MIN_AGE = 18  # every character is an adult
@@ -50,6 +52,9 @@ class CharacterDefinition:
     # The id of this person at the image service (made once in its dashboard).
     # Without it, and without a stated adult age, no picture is made.
     image_character_id: str = ""
+    # The first thing she says in a brand-new direct chat, per language ("tr",
+    # "en"). Fixed text: nothing is generated, so it costs no AI call.
+    opening_messages: Mapping[str, str] = field(default_factory=dict)
 
 
 class CharacterDefinitionLoader:
@@ -124,7 +129,33 @@ class CharacterDefinitionLoader:
             profile=profile,
             appearance=appearance,
             image_character_id=image_character_id,
+            opening_messages=self._parse_opening_messages(data.get("opening_messages"), slug),
         )
+
+    @staticmethod
+    def _parse_opening_messages(value: object, slug: str) -> dict[str, str]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError(f"Character '{slug}' field 'opening_messages' must be a mapping.")
+
+        parsed: dict[str, str] = {}
+        for language, text in value.items():
+            if not isinstance(language, str) or not _LANGUAGE_PATTERN.fullmatch(language.strip().lower()):
+                raise ValueError(
+                    f"Character '{slug}' opening_messages keys must be two-letter language codes."
+                )
+            if not isinstance(text, str) or not text.strip():
+                raise ValueError(
+                    f"Character '{slug}' opening message '{language}' must be a non-empty string."
+                )
+            text = text.strip()
+            if len(text) > OPENING_LIMIT:
+                raise ValueError(
+                    f"Character '{slug}' opening message '{language}' is longer than {OPENING_LIMIT} characters."
+                )
+            parsed[language.strip().lower()] = text
+        return parsed
 
     @staticmethod
     def _image_character_id(value: object, slug: str) -> str:
