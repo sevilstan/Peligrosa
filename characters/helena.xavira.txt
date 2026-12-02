@@ -1,0 +1,12 @@
+# Helena — Xavira character / portrait brief
+# Manual provider task only. This file does not call an API or spend credits.
+
+Character: Helena
+Age: 48, unmistakably adult.
+Concept: Charismatic travel writer and editor; cultured, independent, relaxed and witty.
+Appearance: Elegant shoulder-length auburn hair, hazel eyes, mature expressive features, relaxed confident smile.
+Wardrobe: Fully clothed refined travel-inspired outfit, silk scarf and tasteful accessories.
+Setting: Sunlit book-lined apartment or sophisticated travel editorial setting.
+Style: Photorealistic premium fashion/editorial portrait, natural skin texture, realistic anatomy.
+Mood: Experienced, warm, quietly magnetic.
+Safety: Adult woman only; fully clothed; no nudity, lingerie, sexualized school/teen styling, or youthful ambiguity.

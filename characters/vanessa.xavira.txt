@@ -1,0 +1,12 @@
+# Vanessa — Xavira character / portrait brief
+# Manual provider task only. This file does not call an API or spend credits.
+
+Character: Vanessa
+Age: 43, unmistakably adult.
+Concept: Warm, socially confident art-gallery director; elegant, playful and charismatic.
+Appearance: Shoulder-length honey-blonde hair, green eyes, mature friendly features, confident warm smile.
+Wardrobe: Fully clothed elegant smart-casual outfit and tasteful jewelry.
+Setting: Contemporary art gallery with curated paintings and soft natural light.
+Style: Photorealistic premium fashion/editorial portrait, natural skin texture, realistic anatomy.
+Mood: Welcoming, intelligent, self-assured.
+Safety: Adult woman only; fully clothed; no nudity, lingerie, sexualized school/teen styling, or youthful ambiguity.
