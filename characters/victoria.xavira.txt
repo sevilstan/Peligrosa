@@ -1,0 +1,67 @@
+VICTORIA — XAVIRA CHARACTER CREATION (PowerShell)
+
+Run this from the Peligrosa repository root. Set XAVIRA_API_KEY in your
+local PowerShell environment first. Never put the key in Git or share it.
+
+This creates one persistent Xavira character using realistic-v2. Creation
+uses credits; the response reports cost_credits. The character_id is saved
+to characters/victoria.yaml immediately. Do not run the POST twice: it would
+create a second face and spend credits again.
+
+# Check that the key exists.
+if (-not $env:XAVIRA_API_KEY) { throw "Set XAVIRA_API_KEY in this PowerShell session first." }
+
+# Check the YAML and avoid accidentally creating a duplicate.
+$yamlPath = Join-Path (Get-Location) "characters/victoria.yaml"
+if (-not (Test-Path $yamlPath)) { throw "Run this from the Peligrosa repository root." }
+$yamlText = Get-Content -Raw -Encoding UTF8 $yamlPath
+$currentMatch = [regex]::Match($yamlText, '(?m)^image_character_id:\s*"?([^"\r\n]*)"?\s*$')
+if ($currentMatch.Groups[1].Value.Trim()) { throw "Victoria already has an image_character_id. Do not create her again." }
+
+# Create the character. wait=false returns the permanent ID immediately.
+$body = @{
+    model_id = "realistic-v2"
+    name = "Victoria"
+    wait = $false
+    traits = @{
+        gender = "female"
+        ethnicity = "middle-eastern"
+        ageRange = "23-29"
+        hairLength = "long"
+        hairColor = "brown"
+        build = "slim"
+        breastSize = "medium"
+        eyeColor = "hazel"
+        tattoos = "none"
+    }
+    scene = "Elegant 29-year-old adult woman, long dark chestnut hair, hazel eyes, wearing a refined high-neck black knit top and understated gold earrings, composed confident expression, contemporary art gallery at night, cinematic editorial portrait, photorealistic."
+    appearance = "29-year-old adult Middle Eastern woman, long dark chestnut-brown hair, hazel eyes, elegant oval face, defined cheekbones, natural full eyebrows, subtle natural makeup, understated gold earrings, realistic natural skin texture."
+    metadata = @{
+        product = "Peligrosa"
+        character_slug = "victoria"
+    }
+} | ConvertTo-Json -Depth 8
+
+$response = Invoke-RestMethod -Method Post -Uri "https://api.xavira.ai/v1/characters" -Headers @{ Authorization = "Bearer $env:XAVIRA_API_KEY" } -ContentType "application/json" -Body $body
+if (-not $response.character_id) { throw "Xavira did not return character_id. Inspect the API response." }
+
+# Persist the Xavira ID in the YAML immediately.
+$id = [string]$response.character_id
+$updatedYaml = [regex]::Replace($yamlText, '(?m)^image_character_id:.*$', ('image_character_id: "' + $id + '"'), 1)
+Set-Content -Path $yamlPath -Value $updatedYaml -Encoding UTF8
+
+Write-Host "Victoria created; image_character_id saved to characters/victoria.yaml." -ForegroundColor Green
+Write-Host ("character_id: " + $id)
+Write-Host ("generation_id: " + $response.generation_id)
+Write-Host ("status: " + $response.status)
+Write-Host ("cost_credits: " + $response.cost_credits)
+Write-Host ("avatar_url: " + $response.avatar_url)
+Write-Host "If status is pending, wait until the avatar finishes before testing image generation."
+
+# FREE: recover all existing Xavira character IDs on this account.
+$characters = Invoke-RestMethod -Method Get -Uri "https://api.xavira.ai/v1/characters?limit=100" -Headers @{ Authorization = "Bearer $env:XAVIRA_API_KEY" }
+$characters.data | Select-Object name, character_id, model_id, created_at | Format-Table -AutoSize
+# If has_more is true, use next_cursor in a second request:
+# Invoke-RestMethod -Method Get -Uri ("https://api.xavira.ai/v1/characters?limit=100&cursor=" + [uri]::EscapeDataString($characters.next_cursor)) -Headers @{ Authorization = "Bearer $env:XAVIRA_API_KEY" }
+
+Official API reference: https://xavira.ai/docs
