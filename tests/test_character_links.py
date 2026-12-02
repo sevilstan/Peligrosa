@@ -70,11 +70,19 @@ async def messages(maker):
         return [(m.sender_type, m.sender_character_id == amy, m.content, m.message_type) for m in rows]
 
 
-async def start(maker, tmp_path, payload, *, lang="en", provider=None, user_id=1001):
+async def start(maker, tmp_path, payload, *, lang="en", provider=None, user_id=1001, named=True):
+    """/start <payload>. By default the user already gave a name (/name Ada), so the
+    link opens the chat straight away; named=False is a brand-new user."""
     await add_characters(maker, PEOPLE) if not await count(maker, Character) else None
     bot = Harness(maker, tmp_path, provider or CountingProvider())
+    if named:
+        await bot.send(message_update("/name Ada", lang=lang, user_id=user_id))
     await bot.send(message_update(f"/start {payload}".strip(), lang=lang, user_id=user_id))
     return bot
+
+
+def answer_name(bot, name="Ada", lang="en", user_id=1001):
+    return bot.send(message_update(name, lang=lang, user_id=user_id, reply_to=t(lang, "ask_name")))
 
 
 # ------------------------------------------------------------ the payload
@@ -106,7 +114,7 @@ def test_the_start_payload_is_read_safely(payload, expected):
 
 def test_a_plain_start_is_unchanged(run_db, tmp_path, yaml_dir):
     async def scenario(maker):
-        bot = await start(maker, tmp_path, "")
+        bot = await start(maker, tmp_path, "", named=False)
         assert bot.texts()[0].startswith("Hi")
         assert t("en", "ask_name") in bot.texts()
         assert await count(maker, Conversation) == 0 and await count(maker, Message) == 0
@@ -116,7 +124,7 @@ def test_a_plain_start_is_unchanged(run_db, tmp_path, yaml_dir):
 
 def test_another_payload_is_a_plain_start(run_db, tmp_path, yaml_dir):
     async def scenario(maker):
-        bot = await start(maker, tmp_path, "ref_campaign")
+        bot = await start(maker, tmp_path, "ref_campaign", named=False)
         assert t("en", "ask_name") in bot.texts()
         assert await count(maker, Conversation) == 0
 
@@ -132,7 +140,8 @@ def test_a_character_link_opens_her_chat_and_she_greets_first(run_db, tmp_path, 
         assert await count(maker, Conversation) == 1
         assert await messages(maker) == [("character", True, AMY_EN, "text")]  # saved as her message
         assert provider.requests == 0  # fixed text: no AI call at all
-        assert bot.texts()[0].startswith("Hi") and "18+" in bot.texts()[0]
+        welcome = [x for x in bot.texts() if x.startswith("Hi")]
+        assert len(welcome) == 1 and "18+" in welcome[0]
 
         async with maker() as s:
             active = await ChatSessionService(s, provider).get_active((await s.execute(select(User.id))).scalar_one())
@@ -188,7 +197,7 @@ def test_a_chat_with_history_is_resumed_without_a_second_greeting(run_db, tmp_pa
 
 def test_an_existing_chat_made_before_the_link_keeps_its_history(run_db, tmp_path, yaml_dir):
     async def scenario(maker):
-        bot = await start(maker, tmp_path, "")
+        bot = await start(maker, tmp_path, "", named=False)
         await bot.send(callback_update("open:amy"))
         await bot.send(message_update("hi amy"))
         history = await messages(maker)
@@ -301,3 +310,125 @@ def test_every_real_character_greets_differently_in_both_languages():
         assert messages_.get("tr") and messages_.get("en"), slug
         seen += [messages_["tr"], messages_["en"]]
     assert len(seen) == len(set(seen))  # nobody shares a greeting
+
+
+# ------------------------------------------------------------ the name comes first
+
+
+def test_a_new_user_is_asked_for_a_name_before_the_chat_opens(run_db, tmp_path, yaml_dir):
+    async def scenario(maker):
+        provider = CountingProvider()
+        bot = await start(maker, tmp_path, "char_amy", provider=provider, named=False)
+
+        assert t("en", "ask_name") in bot.texts()
+        assert AMY_EN not in "\n".join(bot.texts())
+        assert await count(maker, Conversation) == 0 and await count(maker, Message) == 0
+
+        await answer_name(bot, "Ada")
+
+        assert t("en", "name_saved", name="Ada") in bot.texts()
+        assert await count(maker, Conversation) == 1
+        assert await messages(maker) == [("character", True, AMY_EN, "text")]
+        assert "\n".join(bot.texts()).count(AMY_EN) == 1
+        async with maker() as s:
+            user = (await s.execute(select(User))).scalar_one()
+        assert user.display_name == "Ada" and user.name_status == "custom"
+        assert provider.requests == 0
+
+    run_db(scenario)
+
+
+def test_the_greeting_after_the_name_follows_the_users_language(run_db, tmp_path, yaml_dir):
+    async def scenario(maker):
+        bot = await start(maker, tmp_path, "char_amy", lang="tr", named=False)
+        await answer_name(bot, "Ada", lang="tr")
+        assert [m[2] for m in await messages(maker)] == [AMY_TR]
+
+    run_db(scenario)
+
+
+def test_a_bad_name_asks_again_and_keeps_the_waiting_link(run_db, tmp_path, yaml_dir):
+    async def scenario(maker):
+        bot = await start(maker, tmp_path, "char_amy", named=False)
+        await answer_name(bot, "x" * 200)  # too long
+        assert t("en", "name_invalid") in bot.texts()
+        assert await count(maker, Conversation) == 0
+
+        await answer_name(bot, "Ada")
+        assert await count(maker, Conversation) == 1 and len(await messages(maker)) == 1
+
+    run_db(scenario)
+
+
+def test_the_waiting_link_is_used_once(run_db, tmp_path, yaml_dir):
+    async def scenario(maker):
+        bot = await start(maker, tmp_path, "char_amy", named=False)
+        await answer_name(bot, "Ada")
+        await answer_name(bot, "Eve")  # a later rename must not open the chat again
+        assert await count(maker, Conversation) == 1 and len(await messages(maker)) == 1
+
+    run_db(scenario)
+
+
+def test_a_user_who_ignored_the_question_gets_the_chat_on_the_next_click(run_db, tmp_path, yaml_dir):
+    async def scenario(maker):
+        bot = await start(maker, tmp_path, "char_amy", named=False)
+        await bot.send(message_update("/start char_amy"))  # the question was asked once already
+        assert await count(maker, Conversation) == 1 and len(await messages(maker)) == 1
+
+        await answer_name(bot, "Ada")  # the old question answered late: nothing opens twice
+        assert await count(maker, Conversation) == 1 and len(await messages(maker)) == 1
+
+    run_db(scenario)
+
+
+def test_a_newer_link_replaces_a_waiting_one(run_db, tmp_path, yaml_dir):
+    async def scenario(maker):
+        bot = await start(maker, tmp_path, "char_bob", named=False)
+        await bot.send(message_update("/start char_amy"))
+        await answer_name(bot, "Ada")
+        async with maker() as s:
+            active = await ChatSessionService(s, ScriptedProvider()).get_active((await s.execute(select(User.id))).scalar_one())
+        assert active.character.slug == "amy"
+
+    run_db(scenario)
+
+
+def test_a_malformed_link_does_not_wait_for_a_name(run_db, tmp_path, yaml_dir):
+    async def scenario(maker):
+        bot = await start(maker, tmp_path, "char_../x", named=False)
+        assert t("en", "link_character_missing") in bot.texts()
+        assert t("en", "ask_name") not in bot.texts()
+
+    run_db(scenario)
+
+
+def test_a_missing_character_after_the_name_is_refused_kindly(run_db, tmp_path, yaml_dir):
+    async def scenario(maker):
+        bot = await start(maker, tmp_path, "char_amy", named=False)
+        async with maker() as s:  # she was switched off while the question was open
+            amy = (await s.execute(select(Character).where(Character.slug == "amy"))).scalar_one()
+            amy.is_active = False
+            await s.commit()
+        await answer_name(bot, "Ada")
+        assert t("en", "link_character_missing") in bot.texts()
+        assert await count(maker, Conversation) == 0
+
+    run_db(scenario)
+
+
+def test_a_waiting_link_expires():
+    from app.telegram.pending_links import PendingLinks
+
+    now = [0.0]
+    links = PendingLinks(ttl=60, clock=lambda: now[0])
+    links.set("u", "amy")
+    now[0] = 59
+    assert links.pop("u") == "amy" and links.pop("u") is None  # once
+    links.set("u", "amy")
+    now[0] = 200
+    assert links.pop("u") is None
+    links.set("a", "x")
+    now[0] = 400
+    links.set("b", "y")  # old ones are dropped
+    assert links.pop("a") is None and links.pop("b") == "y"

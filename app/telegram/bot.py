@@ -18,6 +18,7 @@ from app.telegram.avatars import AvatarProvider
 from app.telegram.photo_offers import PhotoOffers
 from app.telegram.chat_utils import UserLocks
 from app.telegram.group_drafts import GroupDrafts
+from app.telegram.pending_links import PendingLinks
 from app.services.initiative_service import InitiativeConfig
 from app.telegram.handlers import build_router
 from app.telegram.initiative_runner import InitiativeRunner
@@ -151,6 +152,7 @@ def build_dispatcher(
         provider=ai_provider,
         avatars=avatars or AvatarProvider(),
         drafts=GroupDrafts(),
+        links=PendingLinks(),
         images=images,
         offers=offers
         or PhotoOffers(

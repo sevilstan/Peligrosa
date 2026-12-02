@@ -95,6 +95,7 @@ from app.telegram.keyboards import (
     slider_keyboard,
 )
 from app.telegram.group_drafts import GroupDrafts
+from app.telegram.pending_links import PendingLinks
 from app.telegram.slides import build_slide, edit_slide, send_slide, shorten
 from app.providers.image_base import ImageGenerationError, ImageGenerationRefused
 from app.services.image_prompt_builder import ImageNotAvailable
@@ -162,12 +163,13 @@ async def start(
     user: User,
     provider,
     avatars: AvatarProvider,
+    links: PendingLinks,
 ) -> None:
     language = user.language_code
 
     slug = character_link_slug(command.args)
     if slug is not None:
-        await _start_from_character_link(message, session, user, provider, avatars, slug)
+        await _start_from_character_link(message, session, user, provider, avatars, links, slug)
         return
 
     name = f", {html.escape(user.display_name)}" if user.display_name else ""
@@ -182,14 +184,36 @@ async def start(
 
 
 async def _start_from_character_link(
-    message: Message, session: AsyncSession, user: User, provider, avatars: AvatarProvider, slug: str
+    message: Message,
+    session: AsyncSession,
+    user: User,
+    provider,
+    avatars: AvatarProvider,
+    links: PendingLinks,
+    slug: str,
 ) -> None:
     """https://t.me/<bot>?start=char_<slug>: open (or resume) the direct chat
-    with that character. Her greeting is fixed text: no AI call is made."""
+    with that character. Her greeting is fixed text: no AI call is made.
+
+    A user who has not given a name yet is asked for it first (the character
+    needs it), and the chat opens when they answer (see name_reply)."""
     language = user.language_code
     name = f", {html.escape(user.display_name)}" if user.display_name else ""
+    links.pop(user.id)  # a newer link replaces an older one that was waiting
     await message.answer(t(language, "welcome_link", name=name), reply_markup=main_menu(language))
 
+    if slug and user.name_status == "unasked":
+        links.set(user.id, slug)
+        await _ask_name(message, session, user)
+        return
+
+    await _open_link_chat(message, session, user, provider, avatars, slug)
+
+
+async def _open_link_chat(
+    message: Message, session: AsyncSession, user: User, provider, avatars: AvatarProvider, slug: str
+) -> None:
+    language = user.language_code
     service = ChatSessionService(session, provider)
     try:
         if not slug:
@@ -223,11 +247,23 @@ async def name_command(
 
 
 async def name_reply(
-    message: Message, session: AsyncSession, user: User, avatars: AvatarProvider
+    message: Message,
+    session: AsyncSession,
+    user: User,
+    provider,
+    avatars: AvatarProvider,
+    links: PendingLinks,
 ) -> None:
-    """The user answered the name question (a reply to the bot's question)."""
-    if await _save_name(message, session, user, message.text):
-        await _show_gallery(message, session, avatars, user.language_code)
+    """The user answered the name question (a reply to the bot's question).
+    If they came from a character link, her chat opens now; otherwise the
+    gallery follows."""
+    if not await _save_name(message, session, user, message.text):
+        return  # asked again: the waiting link stays
+    slug = links.pop(user.id)
+    if slug:
+        await _open_link_chat(message, session, user, provider, avatars, slug)
+        return
+    await _show_gallery(message, session, avatars, user.language_code)
 
 
 async def _save_name(message: Message, session: AsyncSession, user: User, raw: str | None) -> bool:
