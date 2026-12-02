@@ -13,6 +13,11 @@ TEXTS: dict[str, dict[str, str]] = {
             "Swipe through the characters and pick someone to talk to.\n\n"
             "The characters are fictional AI personalities, and this service is for adults (18+). /terms"
         ),
+        "welcome_link": (
+            "Hi{name}! Welcome to Peligrosa.\n"
+            "The characters are fictional AI personalities, and this service is for adults (18+). /terms"
+        ),
+        "link_character_missing": "I couldn't find that character, but here are the ones you can talk to:",
         "menu_characters": "🎭 Characters",
         "menu_chats": "💬 My chats",
         "menu_history": "📜 History",
@@ -179,6 +184,11 @@ TEXTS: dict[str, dict[str, str]] = {
             "Karakterlere göz at ve konuşmak istediğini seç.\n\n"
             "Karakterler kurgusal yapay zekâ kişilikleridir ve bu hizmet yetişkinler (18+) içindir. /terms"
         ),
+        "welcome_link": (
+            "Merhaba{name}! Peligrosa'ya hoş geldin.\n"
+            "Karakterler kurgusal yapay zekâ kişilikleridir ve bu hizmet yetişkinler (18+) içindir. /terms"
+        ),
+        "link_character_missing": "Bu karakteri bulamadım ama konuşabileceğin karakterler burada:",
         "menu_characters": "🎭 Karakterler",
         "menu_chats": "💬 Sohbetlerim",
         "menu_history": "📜 Geçmiş",

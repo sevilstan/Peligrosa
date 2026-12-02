@@ -1,6 +1,7 @@
 import contextlib
 import html
 import logging
+import re
 import uuid
 
 from aiogram import Bot, F, Router
@@ -139,8 +140,36 @@ async def _show_gallery(message: Message, session: AsyncSession, avatars: Avatar
     await send_slide(message, slide, avatars)
 
 
-async def start(message: Message, session: AsyncSession, user: User, avatars: AvatarProvider) -> None:
+CHARACTER_LINK_PREFIX = "char_"
+_LINK_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def character_link_slug(payload: str | None) -> str | None:
+    """The slug in a "char_<slug>" start payload; None when it is not a
+    character link. A payload is user-controlled text: only a plain slug
+    passes, and the slug is still looked up as an active character after."""
+    payload = (payload or "").strip()
+    if not payload.lower().startswith(CHARACTER_LINK_PREFIX):
+        return None
+    slug = payload[len(CHARACTER_LINK_PREFIX):].lower()
+    return slug if len(slug) <= 64 and _LINK_SLUG.fullmatch(slug) else ""
+
+
+async def start(
+    message: Message,
+    command: CommandObject,
+    session: AsyncSession,
+    user: User,
+    provider,
+    avatars: AvatarProvider,
+) -> None:
     language = user.language_code
+
+    slug = character_link_slug(command.args)
+    if slug is not None:
+        await _start_from_character_link(message, session, user, provider, avatars, slug)
+        return
+
     name = f", {html.escape(user.display_name)}" if user.display_name else ""
     await message.answer(t(language, "welcome", name=name), reply_markup=main_menu(language))
 
@@ -150,6 +179,32 @@ async def start(message: Message, session: AsyncSession, user: User, avatars: Av
         await _ask_name(message, session, user)
         return
     await _show_gallery(message, session, avatars, language)
+
+
+async def _start_from_character_link(
+    message: Message, session: AsyncSession, user: User, provider, avatars: AvatarProvider, slug: str
+) -> None:
+    """https://t.me/<bot>?start=char_<slug>: open (or resume) the direct chat
+    with that character. Her greeting is fixed text: no AI call is made."""
+    language = user.language_code
+    name = f", {html.escape(user.display_name)}" if user.display_name else ""
+    await message.answer(t(language, "welcome_link", name=name), reply_markup=main_menu(language))
+
+    service = ChatSessionService(session, provider)
+    try:
+        if not slug:
+            raise ChatNotAvailableError
+        context = await service.open_character_chat(user.id, slug)
+    except ChatNotAvailableError:
+        await message.answer(t(language, "link_character_missing"))
+        await _show_gallery(message, session, avatars, language)
+        return
+
+    await _announce_chat(message, service, user, context, avatars)
+
+    opening = await service.add_opening_message(user.id, context, language)
+    if opening:
+        await _send_as(message, context.name, opening)
 
 
 async def _ask_name(message: Message, session: AsyncSession, user: User) -> None:
