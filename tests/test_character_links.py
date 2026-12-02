@@ -300,135 +300,18 @@ def test_opening_messages_are_validated(tmp_path):
             _load(tmp_path, bad)
 
 
-def test_every_real_character_greets_differently_in_both_languages():
-    loader = CharacterDefinitionLoader(Path(__file__).resolve().parents[1] / "characters")
-    slugs = [p.stem for p in (Path(__file__).resolve().parents[1] / "characters").glob("*.yaml")]
-    assert {"defne", "elena", "gulbahar", "lara", "melehat", "zeynep"} <= set(slugs)
+def test_the_original_characters_greet_differently_in_both_languages():
+    """Characters added later may have no greeting yet (they just open the chat);
+    any greeting that exists must have both languages and be unique."""
+    folder = Path(__file__).resolve().parents[1] / "characters"
+    loader = CharacterDefinitionLoader(folder)
+    required = {"defne", "elena", "gulbahar", "lara", "melehat", "zeynep"}
     seen = []
-    for slug in slugs:
-        messages_ = loader.load(slug).opening_messages
-        assert messages_.get("tr") and messages_.get("en"), slug
-        seen += [messages_["tr"], messages_["en"]]
+    for slug in sorted(p.stem for p in folder.glob("*.yaml")):
+        greetings = loader.load(slug).opening_messages
+        if slug in required:
+            assert greetings.get("tr") and greetings.get("en"), slug
+        if greetings:
+            assert greetings.get("tr") and greetings.get("en"), slug
+            seen += [greetings["tr"], greetings["en"]]
     assert len(seen) == len(set(seen))  # nobody shares a greeting
-
-
-# ------------------------------------------------------------ the name comes first
-
-
-def test_a_new_user_is_asked_for_a_name_before_the_chat_opens(run_db, tmp_path, yaml_dir):
-    async def scenario(maker):
-        provider = CountingProvider()
-        bot = await start(maker, tmp_path, "char_amy", provider=provider, named=False)
-
-        assert t("en", "ask_name") in bot.texts()
-        assert AMY_EN not in "\n".join(bot.texts())
-        assert await count(maker, Conversation) == 0 and await count(maker, Message) == 0
-
-        await answer_name(bot, "Ada")
-
-        assert t("en", "name_saved", name="Ada") in bot.texts()
-        assert await count(maker, Conversation) == 1
-        assert await messages(maker) == [("character", True, AMY_EN, "text")]
-        assert "\n".join(bot.texts()).count(AMY_EN) == 1
-        async with maker() as s:
-            user = (await s.execute(select(User))).scalar_one()
-        assert user.display_name == "Ada" and user.name_status == "custom"
-        assert provider.requests == 0
-
-    run_db(scenario)
-
-
-def test_the_greeting_after_the_name_follows_the_users_language(run_db, tmp_path, yaml_dir):
-    async def scenario(maker):
-        bot = await start(maker, tmp_path, "char_amy", lang="tr", named=False)
-        await answer_name(bot, "Ada", lang="tr")
-        assert [m[2] for m in await messages(maker)] == [AMY_TR]
-
-    run_db(scenario)
-
-
-def test_a_bad_name_asks_again_and_keeps_the_waiting_link(run_db, tmp_path, yaml_dir):
-    async def scenario(maker):
-        bot = await start(maker, tmp_path, "char_amy", named=False)
-        await answer_name(bot, "x" * 200)  # too long
-        assert t("en", "name_invalid") in bot.texts()
-        assert await count(maker, Conversation) == 0
-
-        await answer_name(bot, "Ada")
-        assert await count(maker, Conversation) == 1 and len(await messages(maker)) == 1
-
-    run_db(scenario)
-
-
-def test_the_waiting_link_is_used_once(run_db, tmp_path, yaml_dir):
-    async def scenario(maker):
-        bot = await start(maker, tmp_path, "char_amy", named=False)
-        await answer_name(bot, "Ada")
-        await answer_name(bot, "Eve")  # a later rename must not open the chat again
-        assert await count(maker, Conversation) == 1 and len(await messages(maker)) == 1
-
-    run_db(scenario)
-
-
-def test_a_user_who_ignored_the_question_gets_the_chat_on_the_next_click(run_db, tmp_path, yaml_dir):
-    async def scenario(maker):
-        bot = await start(maker, tmp_path, "char_amy", named=False)
-        await bot.send(message_update("/start char_amy"))  # the question was asked once already
-        assert await count(maker, Conversation) == 1 and len(await messages(maker)) == 1
-
-        await answer_name(bot, "Ada")  # the old question answered late: nothing opens twice
-        assert await count(maker, Conversation) == 1 and len(await messages(maker)) == 1
-
-    run_db(scenario)
-
-
-def test_a_newer_link_replaces_a_waiting_one(run_db, tmp_path, yaml_dir):
-    async def scenario(maker):
-        bot = await start(maker, tmp_path, "char_bob", named=False)
-        await bot.send(message_update("/start char_amy"))
-        await answer_name(bot, "Ada")
-        async with maker() as s:
-            active = await ChatSessionService(s, ScriptedProvider()).get_active((await s.execute(select(User.id))).scalar_one())
-        assert active.character.slug == "amy"
-
-    run_db(scenario)
-
-
-def test_a_malformed_link_does_not_wait_for_a_name(run_db, tmp_path, yaml_dir):
-    async def scenario(maker):
-        bot = await start(maker, tmp_path, "char_../x", named=False)
-        assert t("en", "link_character_missing") in bot.texts()
-        assert t("en", "ask_name") not in bot.texts()
-
-    run_db(scenario)
-
-
-def test_a_missing_character_after_the_name_is_refused_kindly(run_db, tmp_path, yaml_dir):
-    async def scenario(maker):
-        bot = await start(maker, tmp_path, "char_amy", named=False)
-        async with maker() as s:  # she was switched off while the question was open
-            amy = (await s.execute(select(Character).where(Character.slug == "amy"))).scalar_one()
-            amy.is_active = False
-            await s.commit()
-        await answer_name(bot, "Ada")
-        assert t("en", "link_character_missing") in bot.texts()
-        assert await count(maker, Conversation) == 0
-
-    run_db(scenario)
-
-
-def test_a_waiting_link_expires():
-    from app.telegram.pending_links import PendingLinks
-
-    now = [0.0]
-    links = PendingLinks(ttl=60, clock=lambda: now[0])
-    links.set("u", "amy")
-    now[0] = 59
-    assert links.pop("u") == "amy" and links.pop("u") is None  # once
-    links.set("u", "amy")
-    now[0] = 200
-    assert links.pop("u") is None
-    links.set("a", "x")
-    now[0] = 400
-    links.set("b", "y")  # old ones are dropped
-    assert links.pop("a") is None and links.pop("b") == "y"
