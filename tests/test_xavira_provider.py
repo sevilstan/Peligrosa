@@ -61,7 +61,12 @@ def test_an_inline_result_is_downloaded_with_the_right_request():
     assert data == PNG
     call = transport.calls[0]
     assert call["url"] == "https://api.xavira.ai/v1/images:generate"
-    assert call["json"] == {"character_id": "chr-1234abcd", "prompt": "sitting, in a cafe", "resolution": "hd_portrait"}
+    assert call["json"] == {
+        "character_id": "chr-1234abcd",
+        "prompt": "sitting, in a cafe",
+        "resolution": "hd_portrait",
+        "clothed_pose": True,  # dressed unless the caller says otherwise
+    }
     assert call["headers"]["Authorization"] == f"Bearer {KEY}"
     assert call["headers"]["Idempotency-Key"]
 
@@ -432,3 +437,15 @@ def test_a_cut_off_answer_from_the_api_is_its_own_reason(caplog):
     caplog.clear()
     attempt(FakeTransport((202, {"generation_id": "g1", "status": "pending"}), aiohttp.ClientPayloadError("cut")), caplog)
     assert "stage=poll reason=truncated" in only_failure(caplog)
+
+
+def test_unclothed_requests_do_not_send_the_clothed_flag_and_never_a_pose():
+    transport = FakeTransport((201, done()), PNG)
+    run(provider(transport).generate_image("p", character_ref="chr-1234abcd", clothed=False))
+    assert "clothed_pose" not in transport.calls[0]["json"]
+
+    transport = FakeTransport((201, done()), PNG)
+    run(provider(transport).generate_image("p", character_ref="chr-1234abcd"))
+    body = transport.calls[0]["json"]
+    assert body["clothed_pose"] is True
+    assert set(body) == {"character_id", "prompt", "resolution", "clothed_pose"}  # no pose, no raw_prompt
