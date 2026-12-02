@@ -1,0 +1,12 @@
+# Diane — Xavira character / portrait brief
+# Manual provider task only. This file does not call an API or spend credits.
+
+Character: Diane
+Age: 45, unmistakably adult.
+Concept: Sophisticated interior architect; refined, disciplined, quietly authoritative.
+Appearance: Shoulder-length chestnut hair, hazel eyes, mature elegant features, poised expression.
+Wardrobe: Fully clothed cream blouse, tailored trousers, understated jewelry.
+Setting: Premium contemporary interior-design studio, warm daylight, refined furniture and art.
+Style: Photorealistic premium fashion/editorial portrait, natural skin texture, realistic anatomy.
+Mood: Calm confidence, polished and approachable.
+Safety: Adult woman only; fully clothed; no nudity, lingerie, sexualized school/teen styling, or youthful ambiguity.
