@@ -12,9 +12,9 @@ Bir madde bitince `[x]` yap. Son güncelleme: 2026-12-02.
 - [ ] **PR #60'ı incele ve merge et** (fiyatlar: foto 50, mesaj 1 kredi, grup mesajı karakter başına 1; 4 isimli paket; maliyet raporu).
 - [ ] **VPS `.env` dosyasını güncelle.** `.env` değerleri kod varsayılanlarını ezer; merge tek başına fiyatı değiştirmez:
   ```
-  IMAGE_COST=100
-  ART_COST=100
-  MESSAGE_COST=5
+  IMAGE_COST=50
+  ART_COST=50
+  MESSAGE_COST=1
   CREDIT_PACKS=starter:600:250,pro:1300:500,premium:2900:1000,diamond:7500:2500
   XAVIRA_MODEL=realistic-v2
   XAVIRA_USD_BY_MODEL=realistic-v2:0.0727
@@ -30,7 +30,7 @@ Bir madde bitince `[x]` yap. Son güncelleme: 2026-12-02.
 - [ ] **Star'ın gerçek net değeri.** İlk gerçek ödemeden sonra Telegram'daki gelirine bak, 1⭐ kaç dolar oluyor? Kodda $0.013 varsayıyoruz, resmi bir kaynağa dayanmıyor.
 - [ ] **Üyelik tasarımı:** Pro/Premium/Diamond aylık kredi mi versin, yoksa sadece limit mi? (Şu an paketler tek seferlik kredi.)
 - [ ] **Deneme kredisi (`TRIAL_CREDITS`)** şu an 10 = 2 mesaj. Kaç olsun?
-- [ ] **Grup fiyatları:** `GROUP_MESSAGE_COST=2` ve `GROUP_CREATE_COST=50` 5 kredilik mesajla tutarsız. Yeni değerlere karar ver.
+- [ ] **Grup kurma fiyatı:** `GROUP_CREATE_COST=50` (grup mesajı artık gruptaki karakter sayısı kadar kredi, ayrı ayar yok). 50 uygun mu?
 
 ## 3. Sıradaki PR'lar için onay
 
