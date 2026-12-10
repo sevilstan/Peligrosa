@@ -16,7 +16,8 @@ from app.services.character_definition_loader import CharacterDefinitionLoader, 
 from app.services.character_gallery_service import CharacterGalleryService
 from app.services.chat_session_service import ChatSessionService
 from app.telegram.slides import build_caption
-from tests.telegram_harness import Harness, add_characters, message_update
+from app.telegram.keyboards import NEW_PREFIX, OPEN_PREFIX
+from tests.telegram_harness import Harness, add_characters, callback_update, message_update
 from tests.test_conversation_engine import ScriptedProvider
 
 EN_DEFAULT = """
@@ -227,5 +228,95 @@ def test_the_greeting_follows_the_users_language(run_db, tmp_path, yaml_dir):
         async with maker() as s:
             saved = (await s.execute(select(Message.content))).scalars().all()
         assert sorted(saved) == sorted(greetings.values())
+
+    run_db(scenario)
+
+
+# ---------------------------------- every way of opening a direct chat greets
+
+
+async def greetings_saved(maker):
+    async with maker() as s:
+        return (await s.execute(select(Message.content).order_by(Message.created_at))).scalars().all()
+
+
+def shown(bot, greeting):
+    """How many times the bot sent this greeting as a message from Amy.
+
+    The "where you left off" preview of a resumed chat quotes the last message
+    too, so only the exact '<b>Amy:</b> <greeting>' message counts.
+    """
+    return sum(1 for text in bot.texts() if text == f"<b>Amy:</b> {greeting}")
+
+
+async def started(maker, tmp_path, lang):
+    bot = Harness(maker, tmp_path, ScriptedProvider())
+    await bot.send(message_update("/name Ada", lang=lang))
+    return bot
+
+
+@pytest.mark.parametrize(
+    "lang,expected",
+    [("tr", "Selam, ben Amy."), ("en", "Hi, I'm Amy."), ("es", "Hola, soy Amy."), ("de", "Hi, I'm Amy.")],
+)
+def test_opening_a_chat_from_the_gallery_greets_once_in_the_users_language(
+    run_db, tmp_path, yaml_dir, lang, expected
+):
+    async def scenario(maker):
+        await add_characters(maker, [("Amy", "amy", 0, True)])
+        bot = await started(maker, tmp_path, lang)
+
+        await bot.send(callback_update(f"{OPEN_PREFIX}amy", lang=lang))
+
+        assert shown(bot, expected) == 1
+        assert await greetings_saved(maker) == [expected]
+
+        # coming back to the same chat never greets again
+        await bot.send(callback_update(f"{OPEN_PREFIX}amy", lang=lang))
+        assert shown(bot, expected) == 1
+        assert await greetings_saved(maker) == [expected]
+
+    run_db(scenario)
+
+
+def test_a_new_chat_button_greets_in_the_new_chat(run_db, tmp_path, yaml_dir):
+    async def scenario(maker):
+        await add_characters(maker, [("Amy", "amy", 0, True)])
+        bot = await started(maker, tmp_path, "tr")
+        await bot.send(callback_update(f"{OPEN_PREFIX}amy", lang="tr"))
+
+        await bot.send(callback_update(f"{NEW_PREFIX}amy", lang="tr"))
+
+        assert shown(bot, "Selam, ben Amy.") == 2  # one per chat
+        assert await greetings_saved(maker) == ["Selam, ben Amy.", "Selam, ben Amy."]
+        async with maker() as s:
+            conversations = (await s.execute(select(Message.conversation_id).distinct())).scalars().all()
+        assert len(conversations) == 2
+
+    run_db(scenario)
+
+
+def test_the_new_command_greets_in_the_new_chat(run_db, tmp_path, yaml_dir):
+    async def scenario(maker):
+        await add_characters(maker, [("Amy", "amy", 0, True)])
+        bot = await started(maker, tmp_path, "en")
+        await bot.send(callback_update(f"{OPEN_PREFIX}amy", lang="en"))
+
+        await bot.send(message_update("/new", lang="en"))
+
+        assert await greetings_saved(maker) == ["Hi, I'm Amy.", "Hi, I'm Amy."]
+
+    run_db(scenario)
+
+
+def test_a_character_without_a_greeting_stays_silent(run_db, tmp_path, yaml_dir):
+    async def scenario(maker):
+        await add_characters(maker, [("Bob", "bob", 0, True)])  # no YAML, so no greeting
+        bot = await started(maker, tmp_path, "en")
+
+        await bot.send(callback_update(f"{OPEN_PREFIX}bob", lang="en"))
+        await bot.send(callback_update(f"{NEW_PREFIX}bob", lang="en"))
+
+        assert await greetings_saved(maker) == []
 
     run_db(scenario)
