@@ -126,7 +126,7 @@ def _page_number(raw: str) -> int:
 
 
 async def _slide_for_page(session: AsyncSession, avatars: AvatarProvider, language: str, page: int):
-    gallery = await CharacterGalleryService(session).get_page(page)
+    gallery = await CharacterGalleryService(session).get_page(page, language)
     if not gallery.characters:
         return None
     markup = slider_keyboard(gallery, language)
@@ -225,8 +225,16 @@ async def _open_link_chat(
         return
 
     await _announce_chat(message, service, user, context, avatars)
+    await _greet(message, service, user, context)
 
-    opening = await service.add_opening_message(user.id, context, language)
+
+async def _greet(message: Message, service: ChatSessionService, user: User, context: ChatContext) -> None:
+    """The character's fixed first message, in the user's language.
+
+    Called after every way of opening a direct chat. It only does anything in
+    a chat that has no message yet, so resuming a chat never greets again.
+    """
+    opening = await service.add_opening_message(user.id, context, user.language_code)
     if opening:
         await _send_as(message, context.name, opening)
 
@@ -376,6 +384,7 @@ async def open_chat(
     await callback.answer()
     if isinstance(callback.message, Message):
         await _announce_chat(callback.message, service, user, context, avatars)
+        await _greet(callback.message, service, user, context)
 
 
 async def new_chat(
@@ -393,6 +402,7 @@ async def new_chat(
     await callback.answer()
     if isinstance(callback.message, Message):
         await _announce_chat(callback.message, service, user, context, avatars)
+        await _greet(callback.message, service, user, context)
 
 
 async def new_chat_command(
@@ -411,6 +421,7 @@ async def new_chat_command(
 
     context = await service.start_new_chat(user.id, active.character.slug)
     await _announce_chat(message, service, user, context, avatars)
+    await _greet(message, service, user, context)
 
 
 async def rename_command(

@@ -201,7 +201,8 @@ def test_an_existing_chat_made_before_the_link_keeps_its_history(run_db, tmp_pat
         await bot.send(callback_update("open:amy"))
         await bot.send(message_update("hi amy"))
         history = await messages(maker)
-        assert [m[0] for m in history] == ["user", "character"]
+        # opening from the gallery greets too, then the user and the reply
+        assert [m[0] for m in history] == ["character", "user", "character"]
 
         await bot.send(message_update("/start char_amy"))
 

@@ -23,14 +23,6 @@ _TITLE_LIMIT = 200
 RENAME_LIMIT = 40
 
 
-def _pick_opening(messages, language: str | None) -> str | None:
-    """The user's language, else English, else whatever the character has."""
-    for key in ((language or "")[:2].lower(), "en"):
-        if messages.get(key):
-            return messages[key]
-    return next(iter(messages.values()), None)
-
-
 class ChatNotAvailableError(Exception):
     """The character or conversation does not exist, is inactive, or is not
     the user's. Deliberately one error for all cases (no information leak)."""
@@ -186,7 +178,7 @@ class ChatSessionService:
             definition = self.gallery.definition_loader.load(slug)
         except ValueError:
             return None  # a broken YAML must never block the chat itself
-        text = _pick_opening(definition.opening_messages if definition else {}, language)
+        text = definition.opening_message(language) if definition else None
         if not text:
             return None
 
