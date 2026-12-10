@@ -55,7 +55,7 @@ class CharacterGalleryService:
         self.definition_loader = definition_loader or CharacterDefinitionLoader()
         self.page_size = page_size
 
-    async def get_page(self, page: int) -> GalleryPage:
+    async def get_page(self, page: int, language: str | None = None) -> GalleryPage:
         total = (
             await self.session.execute(
                 select(func.count())
@@ -78,12 +78,12 @@ class CharacterGalleryService:
         ).scalars().all()
 
         return GalleryPage(
-            characters=[self.present(row) for row in rows],
+            characters=[self.present(row, language) for row in rows],
             page=page,
             total_pages=total_pages,
         )
 
-    async def get_character(self, slug: str) -> GalleryCharacter | None:
+    async def get_character(self, slug: str, language: str | None = None) -> GalleryCharacter | None:
         """Look up one ACTIVE character. The slug comes from a Telegram
         callback, i.e. from the client, so it is never trusted."""
         row = (
@@ -95,9 +95,17 @@ class CharacterGalleryService:
             )
         ).scalar_one_or_none()
 
-        return self.present(row) if row else None
+        return self.present(row, language) if row else None
 
-    def present(self, row: Character) -> GalleryCharacter:
+    def present(self, row: Character, language: str | None = None) -> GalleryCharacter:
+        """The card for one character.
+
+        With a `language` the description and profile texts are in that
+        language (falling back to English, then the character's default
+        language). Without one they stay in the default language, which is
+        what everything that is not shown to a user (group context, prompts)
+        keeps using.
+        """
         definition = None
         try:
             definition = self.definition_loader.load(row.slug)
@@ -108,6 +116,9 @@ class CharacterGalleryService:
                 row.slug,
                 type(exc).__name__,
             )
+
+        if definition is not None and language is not None:
+            definition = definition.for_language(language)
 
         return GalleryCharacter(
             slug=row.slug,

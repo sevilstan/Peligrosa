@@ -126,7 +126,7 @@ def _page_number(raw: str) -> int:
 
 
 async def _slide_for_page(session: AsyncSession, avatars: AvatarProvider, language: str, page: int):
-    gallery = await CharacterGalleryService(session).get_page(page)
+    gallery = await CharacterGalleryService(session).get_page(page, language)
     if not gallery.characters:
         return None
     markup = slider_keyboard(gallery, language)
