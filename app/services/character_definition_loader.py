@@ -55,11 +55,22 @@ def language_chain(
     return tuple(chain)
 
 
-def _pick(values: Mapping[str, _T] | None, chain: tuple[str, ...], current: _T) -> _T:
-    """The first non-empty value along the chain, else `current`."""
+def _pick(
+    values: Mapping[str, _T] | None,
+    chain: tuple[str, ...],
+    current: _T,
+    *,
+    empty_is_a_value: bool = False,
+) -> _T:
+    """The first value along the chain, else `current`.
+
+    Empty values count as missing (fall back), except when `empty_is_a_value`:
+    an explicitly empty highlights list means "none in this language" and must
+    not be replaced by another language's list.
+    """
     if values:
         for code in chain:
-            if values.get(code):
+            if code in values and (empty_is_a_value or values[code]):
                 return values[code]
     return current
 
@@ -77,7 +88,9 @@ def _profile_in(
         city=_pick(localized.get("city"), chain, base.city),
         occupation=_pick(localized.get("occupation"), chain, base.occupation),
         bio=_pick(localized.get("bio"), chain, base.bio),
-        highlights=_pick(localized.get("highlights"), chain, base.highlights),
+        highlights=_pick(
+            localized.get("highlights"), chain, base.highlights, empty_is_a_value=True
+        ),
     )
     return None if profile.is_empty else profile
 
@@ -300,11 +313,15 @@ class CharacterDefinitionLoader:
         slug: str,
         default_language: str,
         parse_one: Callable[[object], _T],
+        *,
+        allow_empty: bool = False,
     ) -> dict[str, _T]:
         """A plain value (in the default language) or a {language: value} mapping.
 
         Mappings must include the default language, use two-letter keys and
         have no empty entries (leave a language out to fall back instead).
+        With `allow_empty` (highlights) an explicit empty list is a real
+        value: "this language has none". A null entry is still an error.
         """
         if not isinstance(value, dict):
             parsed = parse_one(value)
@@ -319,8 +336,13 @@ class CharacterDefinitionLoader:
                 )
             if code in result:
                 raise ValueError(f"Character '{slug}' {label} lists language '{code}' twice.")
+            if text is None:
+                raise ValueError(
+                    f"Character '{slug}' {label} '{code}' must not be empty; "
+                    "leave the language out to fall back instead."
+                )
             parsed = parse_one(text)
-            if not parsed:
+            if not parsed and not allow_empty:
                 raise ValueError(
                     f"Character '{slug}' {label} '{code}' must not be empty; "
                     "leave the language out to fall back instead."
@@ -436,6 +458,7 @@ class CharacterDefinitionLoader:
                 slug,
                 default_language,
                 parse_one,
+                allow_empty=key == "highlights",
             )
             if parsed:
                 fields[key] = parsed

@@ -309,6 +309,92 @@ def test_opening_message_is_none_when_there_are_none(tmp_path):
     assert load(tmp_path, BASE).opening_message("en") is None
 
 
+# ------------------------------------------------ explicit empty highlights
+
+
+def test_a_language_can_deliberately_have_no_highlights(tmp_path):
+    definition = load(
+        tmp_path,
+        BASE + "profile:\n  age: 27\n  highlights:\n    en: []\n    tr: [Meraklı, Sakin, Esprili]\n",
+    )
+
+    assert definition.localized["highlights"] == {"en": (), "tr": ("Meraklı", "Sakin", "Esprili")}
+    # The default-language profile is what the database sync and old code see.
+    assert definition.profile == CharacterProfile(age=27)
+    assert definition.profile.highlights == ()
+    assert definition.for_language("tr").profile.highlights == ("Meraklı", "Sakin", "Esprili")
+    assert definition.for_language("en").profile.highlights == ()
+    # An explicit "none" must not be filled in from another language, and an
+    # unknown language falls back to English, which has none.
+    assert definition.for_language("de").profile.highlights == ()
+    assert definition.for_language(None).profile.highlights == ()
+
+
+def test_the_other_way_round_the_default_has_some_and_a_language_has_none(tmp_path):
+    definition = load(
+        tmp_path,
+        BASE + "profile:\n  age: 27\n  highlights:\n    en: [Curious, Calm]\n    tr: []\n",
+    )
+
+    assert definition.for_language("en").profile.highlights == ("Curious", "Calm")
+    assert definition.for_language("tr").profile.highlights == ()
+
+
+def test_a_missing_language_still_falls_back_but_an_empty_one_does_not(tmp_path):
+    definition = load(
+        tmp_path,
+        BASE
+        + "profile:\n  age: 27\n  highlights:\n    en: [Curious]\n    tr: []\n    es: [Curiosa]\n",
+    )
+
+    assert definition.for_language("tr").profile.highlights == ()  # deliberate
+    assert definition.for_language("es").profile.highlights == ("Curiosa",)
+    assert definition.for_language("de").profile.highlights == ("Curious",)  # missing: English
+
+
+def test_empty_highlights_in_every_language_is_allowed(tmp_path):
+    definition = load(
+        tmp_path,
+        BASE + "profile:\n  age: 27\n  highlights:\n    en: []\n    tr: []\n",
+    )
+
+    assert definition.profile == CharacterProfile(age=27)
+    assert definition.for_language("tr").profile == CharacterProfile(age=27)
+
+
+def test_a_null_highlights_entry_is_still_an_error(tmp_path):
+    load_error(
+        tmp_path,
+        BASE + "profile:\n  age: 27\n  highlights:\n    en: [Curious]\n    tr:\n",
+        "highlights 'tr' must not be empty",
+    )
+
+
+def test_the_default_language_must_still_be_present_for_highlights(tmp_path):
+    # `[]` is how to say "none"; leaving the default out stays ambiguous.
+    load_error(
+        tmp_path,
+        BASE + "profile:\n  age: 27\n  highlights:\n    tr: [Meraklı]\n",
+        "profile highlights must include the default language 'en'",
+    )
+
+
+def test_a_plain_empty_list_still_means_no_highlights(tmp_path):
+    definition = load(tmp_path, BASE + "profile:\n  age: 27\n  highlights: []\n")
+
+    assert "highlights" not in definition.localized
+    assert definition.profile == CharacterProfile(age=27)
+
+
+def test_text_fields_are_never_allowed_to_be_empty(tmp_path):
+    for field in ("city", "occupation", "bio"):
+        load_error(
+            tmp_path,
+            BASE + f"profile:\n  age: 27\n  {field}:\n    en: Hi\n    tr: ''\n",
+            f"profile {field} 'tr' must not be empty",
+        )
+
+
 # --------------------------------------------------------------- the rules
 
 
