@@ -13,6 +13,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from jinja2 import Environment, select_autoescape
 
+from app.admin.characters import collect_characters
 from app.admin.daily import MAX_DAYS, DailyReport
 from app.admin.security import (
     COOKIE_NAME,
@@ -61,7 +62,7 @@ _DASH = _env.from_string(
 <nav><div><h1>Günlük takip</h1>
 <div class="muted">Günler {{ tz }} saatine göre · son {{ days }} gün ·
 {% if last %}son kullanıcı mesajı: {{ last }}{% else %}henüz mesaj yok{% endif %}</div></div>
-<div>{% for n in (7, 14, 30) %}<a href="/?days={{ n }}">{{ n }}g</a> {% endfor %}
+<div><a href="/characters">Karakterler</a> {% for n in (7, 14, 30) %}<a href="/?days={{ n }}">{{ n }}g</a> {% endfor %}
 <form method="post" action="/logout" style="display:inline"><button type="submit">Çıkış</button></form></div></nav>
 
 <div class="cards">
@@ -90,6 +91,28 @@ _DASH = _env.from_string(
 </main></body></html>"""
 )
 
+_CHARACTERS = _env.from_string(
+    """<!doctype html><html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Peligrosa Yönetim</title><style>{{ style }}</style></head><body><main>
+<nav><div><h1>Karakterler</h1>
+<div class="muted">characters/*.yaml dosyaları, botun kullandığı yükleyiciyle okunur · salt okunur ·
+{{ ok }} geçerli{% if bad %}, <span class="bad">{{ bad }} hatalı</span>{% endif %}</div></div>
+<div><a href="/">Günlük takip</a>
+<form method="post" action="/logout" style="display:inline"><button type="submit">Çıkış</button></form></div></nav>
+<div class="wrap" style="margin-top:14px"><table style="min-width:640px"><thead><tr><th>Slug</th><th>Ad</th><th>Yaş</th>
+<th>Varsayılan dil</th><th>Diller</th><th>Avatar</th><th>Foto kimliği</th><th>Durum</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ r.slug }}</td><td>{{ r.name }}</td><td>{{ r.age if r.age is not none else "-" }}</td>
+<td>{{ r.default_language or "-" }}</td><td>{{ r.languages|join(", ") or "-" }}</td>
+<td class="{{ '' if r.has_avatar else 'bad' }}">{{ "var" if r.has_avatar else "yok" }}</td>
+<td>{{ "var" if r.has_image_id else "yok" }}</td>
+<td class="{{ '' if r.ok else 'bad' }}">{{ "tamam" if r.ok else r.error }}</td></tr>
+{% else %}<tr><td colspan="8">Karakter dosyası bulunamadı.</td></tr>{% endfor %}
+</tbody></table></div>
+<p class="muted">Yalnızca özet gösterilir: sistem prompt'u, görünüm metni ve sağlayıcı kimlikleri yoktur.</p>
+</main></body></html>"""
+)
+
 _HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -113,7 +136,9 @@ def _daily(session, settings) -> DailyReport:
     )
 
 
-def create_app(settings=None, session_factory=None, limiter: LoginLimiter | None = None) -> FastAPI:
+def create_app(
+    settings=None, session_factory=None, limiter: LoginLimiter | None = None, characters_dir=None
+) -> FastAPI:
     if settings is None:
         from app.core.config import settings as default_settings
 
@@ -199,6 +224,14 @@ def create_app(settings=None, session_factory=None, limiter: LoginLimiter | None
                 style=_STYLE, tz=html.escape(settings.ADMIN_TIMEZONE), days=days, rows=rows, s=stats, last=last, peak=peak
             )
         )
+
+    @app.get("/characters")
+    async def characters(request: Request):
+        if not logged_in(request):
+            return RedirectResponse("/login", 303)
+        rows = collect_characters(characters_dir)
+        ok = sum(1 for r in rows if r.ok)
+        return _page(_CHARACTERS.render(style=_STYLE, rows=rows, ok=ok, bad=len(rows) - ok))
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc) -> Response:

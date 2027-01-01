@@ -259,3 +259,48 @@ def test_the_page_shows_numbers_and_never_text_or_unescaped_input(run_db):
         assert "Toplam kullanıcı" in page
 
     run_db(scenario)
+
+
+# ------------------------------------------------------------ characters page (read-only)
+def _write_character(folder, slug, body=None):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{slug}.yaml").write_text(
+        body
+        or f"name: {slug.title()}\nslug: {slug}\ndescription: A test character.\n"
+        "profile:\n  age: 27\nimage_character_id: SECRET-PROVIDER-ID\n"
+        "appearance: SECRET appearance text\nsystem_prompt: SECRET prompt text\n",
+        encoding="utf-8",
+    )
+
+
+def test_characters_page_needs_login_and_lists_files_without_secrets(run_db, tmp_path):
+    from app.admin.characters import collect_characters
+
+    _write_character(tmp_path, "amy")
+    _write_character(tmp_path, "broken", "name: Broken\nslug: wrong-slug\ndescription: x\n")
+    (tmp_path / "avatars").mkdir()
+    (tmp_path / "avatars" / "amy.png").write_bytes(b"x")
+
+    rows = {r.slug: r for r in collect_characters(tmp_path)}
+    assert rows["amy"].ok and rows["amy"].has_avatar and rows["amy"].has_image_id and rows["amy"].age == 27
+    assert not rows["broken"].ok and not rows["broken"].has_avatar
+
+    async def scenario(maker):
+        async with client(create_app(cfg(), maker, characters_dir=tmp_path)) as c:
+            assert (await c.get("/characters", follow_redirects=False)).headers["location"] == "/login"
+            ok = await login(c)
+            c.cookies.set("peligrosa_admin", ok.cookies["peligrosa_admin"])
+            page = await c.get("/characters")
+            assert page.status_code == 200 and "Amy" in page.text and "wrong-slug" in page.text
+            assert "SECRET" not in page.text
+            assert page.headers["cache-control"] == "no-store"
+            assert "Karakterler" in (await c.get("/")).text  # the existing dashboard links to it
+
+    run_db(scenario)
+
+
+def test_the_real_character_files_all_load_in_the_panel():
+    from app.admin.characters import collect_characters
+
+    rows = collect_characters()
+    assert rows and all(r.ok for r in rows), [(r.slug, r.error) for r in rows if not r.ok]
