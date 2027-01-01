@@ -70,23 +70,24 @@ SCENES: tuple[Scene, ...] = (
     ),
     Scene(
         slug="coffee-break",
-        title={"tr": "Kahve molası", "en": "Coffee break"},
+        title={"tr": "Çay saati", "en": "Tea time"},
         intro={
-            "tr": "Selin ile Ece kafede oturmuş, seni tartışıyorlardı. Tam o sırada geldin.",
-            "en": "Selin and Ece were at a café, talking about you. Then you walked in.",
+            "tr": "Selin ile Gülçin çay içiyor, konu da sensin. Tam o sırada geldin.",
+            "en": "Selin and Gülçin are having tea and talking about you. Then you walked in.",
         },
         setting=(
-            "An afternoon at a quiet café. All three are adults. The two of you were "
-            "just gossiping about the user and are curious, teasing and friendly."
+            "Afternoon tea at a neighbour's home. All three are adults. Selin is the "
+            "gentle, elegant neighbour and Gülçin is the witty friend of the user's mother. "
+            "The two of you were just gossiping about the user and are curious and teasing."
         ),
         openings=(
-            ("ece", {
+            ("gulcin", {
                 "tr": "Aa, lafının üstüne geldin! Selin senin hakkında bir tahminde bulunuyordu.",
                 "en": "Speak of the devil! Selin was just making a guess about you.",
             }),
             ("selin", {
-                "tr": "Ece abartıyor. Sadece merak ettim: sen ilk adımı atan mısın, bekleyen mi?",
-                "en": "Ece is exaggerating. I only wondered: do you make the first move, or wait for it?",
+                "tr": "Gülçin abartıyor. Sadece merak ettim: sen ilk adımı atan mısın, bekleyen mi?",
+                "en": "Gülçin is exaggerating. I only wondered: do you make the first move, or wait for it?",
             }),
         ),
     ),
