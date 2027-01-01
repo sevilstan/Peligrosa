@@ -3,7 +3,8 @@
     uvicorn app.admin.app:create_app --factory --host 0.0.0.0 --port 8000
 
 Shows counts only (users, messages, credits, Stars, pictures, provider calls);
-never message text or user names. One password; sessions are signed cookies.
+never message text or user names. The one thing it can change is the ready-made
+scene settings (free period and free reply limits). One password; sessions are signed cookies.
 """
 
 import html
@@ -22,6 +23,7 @@ from app.admin.security import (
     password_matches,
 )
 from app.services.pricing import parse_map
+from app.services.scene_service import load_scene_settings, save_scene_settings
 from app.services.stats_service import StatsService
 
 _env = Environment(autoescape=select_autoescape(default=True))
@@ -39,7 +41,7 @@ th:first-child,td:first-child{text-align:left}th{font-size:12px;color:var(--mute
 tr:last-child td{border-bottom:0}.bad{color:var(--bad)}.bar{display:inline-block;height:8px;background:var(--accent);border-radius:4px;vertical-align:middle;margin-right:6px}
 nav{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}nav a,button{color:var(--accent);background:none;border:0;font:inherit;cursor:pointer;text-decoration:none}
 form.login{max-width:320px;margin:15vh auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px}
-input{width:100%;padding:10px;margin:10px 0;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+label{display:block;margin-top:8px}select,input{width:100%;padding:10px;margin:10px 0;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
 form.login button{width:100%;background:var(--accent);color:#fff;padding:10px;border-radius:8px}
 """
 
@@ -73,7 +75,21 @@ _DASH = _env.from_string(
 <div class="card"><span class="muted">Teslim edilmeyen foto</span><b class="{{ 'bad' if s.provider_undelivered else '' }}">{{ s.provider_undelivered }}</b></div>
 </div>
 
-<div class="wrap"><table><thead><tr><th>Gün</th><th>Yeni kullanıcı</th><th>Aktif kullanıcı</th><th>Mesaj</th>
+<h1 style="font-size:16px">Hazır sahneler</h1>
+<div class="card">
+<p>Şu an: <b style="display:inline;font-size:15px">{{ "ücretsiz dönem" if free_now else "ücretli" }}</b></p>
+{% if saved %}<p>Kaydedildi.</p>{% endif %}
+<form method="post" action="/scenes">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Mod<select name="mode">
+<option value="free" {{ "selected" if rules.mode == "free" }}>Ücretsiz</option>
+<option value="paid" {{ "selected" if rules.mode == "paid" }}>Ücretli</option></select></label>
+<label>Şu tarihe kadar ücretsiz (dahil; boş = süresiz)<input type="date" name="free_until" value="{{ rules.free_until or '' }}"></label>
+<label>Ücretsiz dönemde günlük cevap<input type="number" name="daily_free" min="0" max="1000" value="{{ rules.daily_free }}" required></label>
+<label>Ücretli dönemde sahne başına ücretsiz cevap<input type="number" name="paid_free" min="0" max="1000" value="{{ rules.paid_free }}" required></label>
+<button type="submit">Kaydet</button></form></div>
+
+<div class="wrap" style="margin-top:14px"><table><thead><tr><th>Gün</th><th>Yeni kullanıcı</th><th>Aktif kullanıcı</th><th>Mesaj</th>
 <th>Harcanan kredi</th><th>Stars</th><th>Gelir ($)</th><th>Foto</th><th>Xavira çağrı</th><th>Başarısız</th><th>Xavira kredi</th><th>Foto maliyeti ($)</th><th>Net ($)</th></tr></thead><tbody>
 {% for r in rows %}<tr><td>{{ r.day.strftime("%d.%m.%Y") }}</td><td>{{ r.new_users }}</td><td>{{ r.active_users }}</td>
 <td><span class="bar" style="width:{{ (60 * r.messages / peak)|round|int }}px"></span>{{ r.messages }}</td>
@@ -180,13 +196,15 @@ def create_app(settings=None, session_factory=None, limiter: LoginLimiter | None
         return response
 
     @app.get("/")
-    async def dashboard(request: Request, days: int = 14):
+    async def dashboard(request: Request, days: int = 14, saved: int = 0):
         if not logged_in(request):
             return RedirectResponse("/login", 303)
         days = max(1, min(days, MAX_DAYS))
         async with session_factory() as session:
             report = await _daily(session, settings).collect(days)
             stats = await StatsService(session).collect()
+            rules = await load_scene_settings(session)
+        today = datetime.now(DailyReport(None, settings.ADMIN_TIMEZONE).tz).date()
         rows = report.days
         last = (
             report.last_activity.astimezone(DailyReport(None, settings.ADMIN_TIMEZONE).tz).strftime("%d.%m.%Y %H:%M")
@@ -196,9 +214,31 @@ def create_app(settings=None, session_factory=None, limiter: LoginLimiter | None
         peak = max([r.messages for r in rows] + [1])
         return _page(
             _DASH.render(
-                style=_STYLE, tz=html.escape(settings.ADMIN_TIMEZONE), days=days, rows=rows, s=stats, last=last, peak=peak
+                style=_STYLE, tz=html.escape(settings.ADMIN_TIMEZONE), days=days, rows=rows, s=stats, last=last, peak=peak,
+                rules=rules, free_now=rules.is_free_period(today), saved=bool(saved),
+                csrf=signer.csrf_token(request.cookies[COOKIE_NAME]),
             )
         )
+
+    @app.post("/scenes")
+    async def update_scenes(
+        request: Request,
+        csrf: str = Form(""),
+        mode: str = Form(""),
+        free_until: str = Form(""),
+        daily_free: str = Form(""),
+        paid_free: str = Form(""),
+    ):
+        if not logged_in(request):
+            return RedirectResponse("/login", 303)
+        if not password_matches(csrf, signer.csrf_token(request.cookies[COOKIE_NAME])):
+            return Response("Forbidden", status_code=403, headers=_HEADERS)
+        async with session_factory() as session:
+            try:
+                await save_scene_settings(session, mode, free_until, daily_free, paid_free)
+            except ValueError:
+                return Response("Invalid value", status_code=400, headers=_HEADERS)
+        return RedirectResponse("/?saved=1", 303)
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc) -> Response:

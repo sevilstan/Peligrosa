@@ -1,6 +1,6 @@
 """Admin panel access: one password, a signed session cookie, login throttling.
 
-No accounts or roles: the panel is read-only and for the operator alone.
+No accounts or roles: the panel is for the operator alone.
 """
 
 import hashlib
@@ -34,9 +34,14 @@ class SessionSigner:
         key = hashlib.sha256(("peligrosa-admin-session:" + password).encode()).hexdigest()
         self._serializer = URLSafeTimedSerializer(key, salt="admin-session")
         self.max_age = max_age_seconds
+        self._csrf_key = ("csrf:" + key).encode()
 
     def issue(self) -> str:
         return self._serializer.dumps({"admin": True})
+
+    def csrf_token(self, session_cookie: str) -> str:
+        """Proof that a form came from a page this session was shown."""
+        return hmac.new(self._csrf_key, session_cookie.encode(), hashlib.sha256).hexdigest()
 
     def valid(self, token: str | None) -> bool:
         if not token:

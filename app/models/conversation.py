@@ -42,6 +42,9 @@ class Conversation(Base):
         nullable=False,
     )
 
+    # Slug of the ready-made scene this group was opened from (None otherwise).
+    scene: Mapped[str | None] = mapped_column(String(19), nullable=True)
+
     summary: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,

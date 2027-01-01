@@ -12,6 +12,7 @@ from app.models.message import Message
 from app.models.user import User
 from app.services.character_gallery_service import CharacterGalleryService
 from app.services.conversation_service import AIResponseError, RECENT_MESSAGE_LIMIT, ConversationService
+from app.services.scenes import get_scene
 from app.services.group_context_builder import (
     DEFAULT_USER_NAME,
     character_state_text,
@@ -327,6 +328,7 @@ class GroupConversationService:
             p.character for p in conversation.participants if p.character_id == speaker.id
         )
 
+        scene = get_scene(conversation.scene)
         unsummarized = history[conversation.summary_message_count :][-RECENT_MESSAGE_LIMIT:]
         recent_user_text = " ".join(m.content for m in unsummarized if m.sender_type == "user")
 
@@ -345,6 +347,9 @@ class GroupConversationService:
         )
         if feelings:
             system_prompt += f"\n\n{feelings}"
+
+        if scene:
+            system_prompt += f"\n\nSCENE\n{scene.setting}"
 
         if directive:
             system_prompt += f"\n\nRIGHT NOW\n{directive}"

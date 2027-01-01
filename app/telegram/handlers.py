@@ -1,5 +1,7 @@
 import contextlib
 import html
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import logging
 import re
 import uuid
@@ -56,7 +58,11 @@ from app.telegram.chat_utils import (
     split_text,
     typing_indicator,
 )
+from app.services.scene_service import SceneService, load_scene_settings
+from app.services.scenes import SCENES, get_scene
 from app.telegram.keyboards import (
+    SCENE_PREFIX,
+    scenes_keyboard,
     PHOTO_NO,
     PHOTO_YES,
     photo_offer_keyboard,
@@ -167,7 +173,8 @@ async def start(
 ) -> None:
     language = user.language_code
 
-    slug = character_link_slug(command.args)
+    scene = (command.args or "").strip().lower()
+    slug = f"scene:{scene[6:]}" if scene.startswith("scene_") else character_link_slug(command.args)
     if slug is not None:
         await _start_from_character_link(message, session, user, provider, avatars, links, slug)
         return
@@ -214,6 +221,9 @@ async def _open_link_chat(
     message: Message, session: AsyncSession, user: User, provider, avatars: AvatarProvider, slug: str
 ) -> None:
     language = user.language_code
+    if slug.startswith("scene:"):
+        await _open_scene(message, session, user, slug.removeprefix("scene:"), avatars)
+        return
     service = ChatSessionService(session, provider)
     try:
         if not slug:
@@ -795,6 +805,65 @@ async def group_done(
         await _announce_chat(callback.message, service, user, context)
 
 
+# ---------------------------------------------------------------- scenes
+
+
+def _scene_service(session: AsyncSession) -> SceneService:
+    return SceneService(session, settings.ADMIN_TIMEZONE)
+
+
+async def scenes_command(message: Message, session: AsyncSession, user: User) -> None:
+    language = user.language_code
+    rules = await load_scene_settings(session)
+    today = datetime.now(ZoneInfo(settings.ADMIN_TIMEZONE)).date()
+    if not rules.is_free_period(today):
+        note = t(language, "scenes_paid", n=rules.paid_free)
+    elif rules.free_until:
+        note = t(language, "scenes_free_until", date=rules.free_until.strftime("%d.%m.%Y"), n=rules.daily_free)
+    else:
+        note = t(language, "scenes_free", n=rules.daily_free)
+    lines = [t(language, "scenes_intro")]
+    lines += [f"<b>{s.text(s.title, language)}</b>: {s.text(s.intro, language)}" for s in SCENES]
+    if settings.CREDITS_ENABLED:
+        lines.append(note)
+    await message.answer("\n\n".join(lines), reply_markup=scenes_keyboard(SCENES, language))
+
+
+async def scene_pick(
+    callback: CallbackQuery,
+    session: AsyncSession,
+    user: User,
+    avatars: AvatarProvider,
+    links: PendingLinks,
+) -> None:
+    await callback.answer()
+    if not isinstance(callback.message, Message):
+        return
+    slug = callback.data.removeprefix(SCENE_PREFIX)
+    if user.name_status == "unasked":  # the characters need a name first
+        links.set(user.id, f"scene:{slug}")
+        await _ask_name(callback.message, session, user)
+        return
+    await _open_scene(callback.message, session, user, slug, avatars)
+
+
+async def _open_scene(message: Message, session: AsyncSession, user: User, slug: str, avatars) -> None:
+    language = user.language_code
+    scene = get_scene(slug)
+    try:
+        if scene is None:
+            raise ChatNotAvailableError
+        context, lines = await _scene_service(session).start(user.id, scene, language)
+    except (ChatNotAvailableError, InvalidGroupError):
+        await message.answer(t(language, "scene_missing"))
+        return
+    await _announce_chat(message, ChatSessionService(session), user, context, avatars)
+    if lines:
+        await message.answer(f"<i>{html.escape(scene.text(scene.intro, language))}</i>")
+        for name, text in lines:
+            await _send_as(message, name, text)
+
+
 # --------------------------------------------------------------- credits
 
 
@@ -1132,21 +1201,39 @@ async def chat_text(
         return
 
     config = CreditConfig.from_settings(settings)
-    receipt = await _charge_or_explain(
-        message,
-        session,
-        user,
-        config.message_cost * max(1, len(active.characters)) if active.is_group else config.message_cost,
-        "group_message" if active.is_group else "message",
-        active.conversation_id,
-    )
+    cost = config.message_cost * max(1, len(active.characters)) if active.is_group else config.message_cost
+    reason = "group_message" if active.is_group else "message"
+
+    # A scene reply is free while the user has free replies left.
+    free_reply = None
+    scenes = _scene_service(session)
+    scene = await scenes.scene_of(user.id, active.conversation_id) if active.is_group else None
+    if scene and config.enabled and user.telegram_id not in _admin_ids():
+        status = await _credits(session).status(user.id)
+        if not status.subscribed:
+            free_reply = await scenes.take_free_reply(user.id, scene, active.conversation_id)
+            if free_reply is None:
+                await _credits(session).ensure_trial(user.id)
+                if (await _credits(session).status(user.id)).credits < cost:
+                    await message.answer(
+                        t(language, "scene_paywall_today" if await scenes.is_free_period() else "scene_paywall"),
+                        reply_markup=buy_prompt_keyboard(language) if _catalog() else None,
+                    )
+                    return
+
+    if free_reply is not None:
+        receipt = Receipt(user.id, 0, reason, active.conversation_id)
+    else:
+        receipt = await _charge_or_explain(message, session, user, cost, reason, active.conversation_id)
     if receipt is None:
         return
 
     if active.is_group:
-        await _group_text(
+        answered = await _group_text(
             message, bot, session, user, provider, active.conversation_id, text, receipt
         )
+        if not answered and free_reply is not None:
+            await scenes.give_back(free_reply)
         # Asked for a picture in a group: ask who should send it.
         if images is not None and wants_photo(text):
             await _pick_character(
@@ -1535,7 +1622,8 @@ async def _character_name(session, offer, provider, user) -> str:
 
 async def _group_text(
     message, bot, session, user, provider, conversation_id, text, receipt=None
-) -> None:
+) -> bool:
+    """False when no answer could be made (the charge is refunded)."""
     language = user.language_code
 
     config = PacingConfig.from_settings(settings)
@@ -1563,11 +1651,14 @@ async def _group_text(
         if receipt is not None:
             await _credits(session).refund(receipt)
         await message.answer(t(language, "ai_error"))
+        return False
     except ValueError:
         if receipt is not None:
             await _credits(session).refund(receipt)
         logger.warning("Group message could not be sent: group unavailable.")
         await message.answer(t(language, "chat_unavailable"))
+        return False
+    return True
 
 
 async def unknown_command(message: Message, user: User) -> None:
@@ -1600,6 +1691,8 @@ def build_router() -> Router:
     router.message.register(stats_command, Command("stats"))
     router.message.register(photo_command, F.text.in_(all_labels("menu_photo")))
     router.message.register(group_command, Command("newgroup"))
+    router.message.register(scenes_command, Command("scenes"))
+    router.message.register(scenes_command, F.text.in_(all_labels("menu_scenes")))
     router.message.register(delete_command, Command("delete"))
     router.message.register(proactive_command, Command("proactive"))
     router.message.register(credits_command, Command("credits"))
@@ -1641,6 +1734,7 @@ def build_router() -> Router:
     router.callback_query.register(delete_ask, F.data.startswith(DELETE_PREFIX))
     router.callback_query.register(delete_confirm, F.data.startswith(DELETE_CONFIRM_PREFIX))
     router.callback_query.register(delete_cancel, F.data == DELETE_CANCEL)
+    router.callback_query.register(scene_pick, F.data.startswith(SCENE_PREFIX))
     router.callback_query.register(group_new, F.data == GROUP_NEW)
     router.callback_query.register(group_select, F.data.startswith(GROUP_SELECT_PREFIX))
     router.callback_query.register(group_page, F.data.startswith(GROUP_PAGE_PREFIX))

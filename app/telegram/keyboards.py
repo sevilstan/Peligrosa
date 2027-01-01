@@ -37,6 +37,7 @@ PHOTO_NO = "imgn"
 HISTORY_OPEN_PREFIX = "hopen:"  # from a chat message: send history as a new message
 HISTORY_PAGE_PREFIX = "hist:"  # from the history itself: edit it in place
 NOOP = "noop"
+SCENE_PREFIX = "scene:"
 BUY_OPEN = "buyopen"
 BUY_ITEM_PREFIX = "buyitem:"
 
@@ -68,6 +69,7 @@ def main_menu(language: str | None) -> ReplyKeyboardMarkup:
                 if settings.IMAGES_ENABLED
                 else []
             ),
+            [KeyboardButton(text=t(language, "menu_scenes"))],
         ],
         resize_keyboard=True,
         is_persistent=True,
@@ -218,6 +220,15 @@ def chats_keyboard(page: ChatListPage, language: str | None) -> InlineKeyboardMa
         rows.append(navigation)
     rows.append(new_group_row(language))
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def scenes_keyboard(scenes, language: str | None) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text=f"▶️ {s.text(s.title, language)}", callback_data=f"{SCENE_PREFIX}{s.slug}")]
+            for s in scenes
+        ]
+    )
 
 
 def new_group_row(language: str | None) -> list[InlineKeyboardButton]:

@@ -36,6 +36,7 @@ _COMMANDS = (
     ("rename", "cmd_rename"),
     ("name", "cmd_name"),
     ("newgroup", "cmd_newgroup"),
+    ("scenes", "cmd_scenes"),
     ("delete", "cmd_delete"),
     ("proactive", "cmd_proactive"),
     ("credits", "cmd_credits"),
